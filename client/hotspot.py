@@ -1,4 +1,5 @@
 """Session-only Wi-Fi sharing controls. The transport owns the hotspot."""
+from io import BytesIO
 import secrets
 import tkinter as tk
 
@@ -21,12 +22,25 @@ ERRORS = {
 }
 
 
+def wifi_png(ssid, password):
+    """Render a standard WPA join code in memory, without a remote QR service."""
+    import segno
+    from segno.helpers import make_wifi_data
+
+    payload = make_wifi_data(ssid=ssid, password=password, security='WPA')
+    code = segno.make_qr(payload, error='m')
+    image = BytesIO()
+    code.save(image, kind='png', scale=6, border=4)
+    return image.getvalue()
+
+
 class Sharing:
     def __init__(self, parent, toolbar, connection):
         self.parent = parent
         self.connection = connection
         self.dialog = None
         self.key = None
+        self.qr_image = None
         self.state = 'O'
         self.button = tk.Button(toolbar, text='Wi-Fi Hotspot', command=self.open,
                                 relief='flat', bg=CARD, fg=TEXT, padx=13, pady=7)
@@ -61,8 +75,18 @@ class Sharing:
                              fg=TEXT, relief='flat', width=26, font=('Consolas', 11))
             entry.grid(row=i, column=1, padx=12, sticky='w')
         self.secret = entry
-        self.reveal = tk.Button(panel, command=self.toggle, relief='flat', bg=BG, fg=MINT, width=6)
+        self.qr_button = tk.Button(panel, command=self.toggle_qr, text='Show QR',
+                                   relief='flat', bg=BG, fg=MINT, width=9)
+        self.qr_button.grid(row=0, column=2)
+        self.reveal = tk.Button(panel, command=self.toggle, relief='flat', bg=BG, fg=MINT, width=9)
         self.reveal.grid(row=1, column=2)
+        self.qr_panel = tk.Frame(panel, bg=CARD)
+        self.qr_view = tk.Label(self.qr_panel, bg='white', borderwidth=0, highlightthickness=0)
+        self.qr_view.pack(pady=(8, 6))
+        tk.Label(self.qr_panel, text='Scan with your camera to join Wi-Fi',
+                 bg=CARD, fg=TEXT, font=('Segoe UI', 10, 'bold')).pack()
+        tk.Label(self.qr_panel, text='Anyone who can scan this code can join.',
+                 bg=CARD, fg=MUTED, font=('Segoe UI', 9)).pack()
         tk.Label(win, text='A new password is created each time. Disconnect ends sharing.',
                  bg=BG, fg=MUTED, font=('Segoe UI', 9)).pack(anchor='w', pady=12)
         self.action = tk.Button(win, relief='flat', command=self.click, pady=8,
@@ -75,7 +99,31 @@ class Sharing:
         self.secret.config(show='' if masked else '*')
         self.reveal.config(text='Hide' if masked else 'Show')
 
+    def clear_qr(self):
+        self.qr_panel.grid_remove()
+        self.qr_view.config(image='')
+        self.qr_image = None
+        self.qr_button.config(text='Show QR')
+
+    def toggle_qr(self):
+        if self.qr_image is not None:
+            self.clear_qr()
+            return
+        if not (self.key and self.state.isdigit() and self.connection()):
+            return
+        try:
+            png = wifi_png(self.name.get(), self.password.get())
+            self.qr_image = tk.PhotoImage(master=self.dialog, data=png, format='png')
+        except (ImportError, tk.TclError, ValueError):
+            self.note.config(text='QR unavailable. Run Setup.cmd or join using the password.', fg=GOLD)
+            return
+        self.qr_view.config(image=self.qr_image)
+        self.qr_panel.grid(row=2, column=0, columnspan=3, pady=(4, 0))
+        self.qr_button.config(text='Hide QR')
+
     def hide(self):
+        self.clear_qr()
+        self.password.set('')
         self.dialog.destroy()
         self.dialog = None
 
@@ -128,6 +176,9 @@ class Sharing:
                              if proc else 'Select UDP or MPTCP, enable Route Windows traffic and Full Tunnel, then click Connect / Apply.')
         self.badge.config(text=badge, fg=MINT if active else GOLD if error else MUTED)
         self.note.config(text=note, fg=GOLD if error else MUTED)
+        if not active:
+            self.clear_qr()
+        self.qr_button.config(state='normal' if active else 'disabled')
         self.name.set('LinkFusion-'+self.key[:8] if active else '—')
         self.password.set(self.key[8:] if active else '')
         self.secret.config(show='*')

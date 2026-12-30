@@ -37,25 +37,43 @@ sharing.action.invoke()
 key=sharing.key
 assert len(key)==32 and proc.stdin.getvalue()==b'H'+key.encode()
 assert not sharing.password.get()
+assert sharing.qr_button['state']=='disabled'
 events.put((proc,'UDP / Windows',b'hotspot 2\n'))
 tick()
 assert sharing.name.get()=='LinkFusion-'+key[:8]
 assert sharing.password.get()==key[8:] and sharing.secret['show']=='*'
 assert '2 connected' in sharing.badge['text']
+sharing.qr_button.invoke()
+assert sharing.qr_image.width()==sharing.qr_image.height()>=222
+assert sharing.secret['show']=='*' and sharing.qr_button['text']=='Hide QR'
+sharing.update('3')
+assert sharing.qr_image is not None
+sharing.qr_button.invoke()
+assert sharing.qr_image is None and not sharing.qr_view['image']
+sharing.qr_button.invoke()
 sharing.toggle()
 assert sharing.secret['show']==''
 sharing.hide()
+assert sharing.qr_image is None and not sharing.password.get()
 sharing.open()
+assert sharing.qr_button['text']=='Show QR'
+sharing.qr_button.invoke()
+assert sharing.qr_image is not None
 assert sharing.secret['show']=='*'
 sharing.action.invoke()
 assert proc.stdin.getvalue().endswith(b'J') and sharing.key is None
+assert sharing.qr_image is None and sharing.qr_button['state']=='disabled'
 sharing.update('1')
 assert sharing.state=='Q' and not sharing.password.get()
 sharing.update('O')
 assert sharing.action['text']=='Start sharing'
 sharing.action.invoke()
 assert sharing.key!=key
+sharing.update('0')
+sharing.qr_button.invoke()
+assert sharing.qr_image is not None
 sharing.update('B')
+assert sharing.qr_image is None
 assert sharing.key is None and not sharing.password.get()
 sharing.update('O')
 sharing.hide()

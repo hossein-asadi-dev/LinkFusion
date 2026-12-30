@@ -113,7 +113,11 @@ No relay changes or new server ports are required.
 1. Select the input adapters, a UDP or MPTCP profile, **Route Windows traffic**
    and **Full Tunnel**. Click **Connect / Apply** and approve Windows routing.
 2. Once connected, open **Wi-Fi Hotspot** and choose **Start sharing**.
-   Wait for **ON**. Use **Show** to reveal this session's password.
+   Wait for **ON**. Select **Show QR** and scan the code with the other
+   device's camera to join. Use **Hide QR** when done. The code contains
+   the current Wi-Fi name and password and is generated locally in memory.
+   Use **Show** for manual entry. If you upgraded, rerun `Setup.cmd` once
+   to install QR support.
 3. On the other device join the displayed network. During the first test,
    disable other data paths on that device. Compare the public IP shown by
    [Cloudflare trace](https://speed.cloudflare.com/cdn-cgi/trace) on both devices.

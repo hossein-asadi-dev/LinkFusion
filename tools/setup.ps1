@@ -87,7 +87,7 @@ if (!$check) {
     & $python -I -m pip --isolated --disable-pip-version-check install --only-binary=:all: --require-hashes @options -r requirements.txt
     if ($LASTEXITCODE) { throw 'Dependency installation failed.' }
 }
-& $python -I -c "from kcp import KCP; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; import tkinter; print('UDP proxy dependencies ready')"
+& $python -I -c "from kcp import KCP; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; import tkinter, segno.helpers; print('UDP proxy dependencies ready')"
 if ($LASTEXITCODE) { throw 'Dependency check failed.' }
 if ($Mode -in 'Tun','Full') { Install-LinkFusionBinary }
 if ($Mode -ne 'Proxy') {
