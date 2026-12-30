@@ -107,6 +107,81 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 web.request(b'CONNECT '+host+b' HTTP/1.1\r\n\r\n')
 
+    def test_http_request_is_rebuilt_and_scoped(self):
+        hello, origin = web.request(
+            b'GET http://example.org:80/generate_204?x=3 HTTP/1.1\r\n'
+            b'Host: other.invalid\r\nConnection: Extra, keep-alive\r\n'
+            b'Extra: drop\r\nProxy-Authorization: secret\r\nUser-Agent: phone\r\n\r\n')
+        self.assertEqual(hello, b'CONNECT example.org:80 HTTP/1.1\r\nHost: example.org:80\r\n\r\n')
+        self.assertEqual(origin, b'GET /generate_204?x=3 HTTP/1.1\r\nHost: example.org\r\n'
+                                 b'Connection: close\r\nUser-Agent: phone\r\n\r\n')
+        self.assertIn(b'HEAD / HTTP/1.1', web.request(b'HEAD http://example.org HTTP/1.1\r\n\r\n')[1])
+        for url in (b'http://127.0.0.1/', b'http://example.org:22/', b'http://example.org@other.org/',
+                    b'http://169.254.169.254/', b'https://example.org/', b'http://host.local/'):
+            with self.assertRaises(ValueError):
+                web.request(b'GET '+url+b' HTTP/1.1\r\n\r\n')
+        for field in (b'Content-Length: 2', b'Transfer-Encoding: chunked', b'Host: x\nX: y'):
+            with self.assertRaises(ValueError):
+                web.request(b'GET http://example.org HTTP/1.1\r\n'+field+b'\r\n\r\n')
+
+    async def test_real_probe_reply_and_client_half_close(self):
+        service = web.WebProxy.__new__(web.WebProxy)
+        service.closed = threading.Event()
+        service.peer = service.gateway = '127.0.0.1'
+        service.connected = service.port = 0
+        service.stats = web.Statistics()
+        service.expires = time.monotonic()+15
+        seen = []
+
+        async def relay(reader, writer):
+            hello = await reader.readuntil(b'\r\n\r\n')
+            writer.write(b'HTTP/1.1 200 OK\r\n\r\n')
+            if b':80 ' in hello:
+                seen.append(await reader.readuntil(b'\r\n\r\n'))
+                writer.write(b'HTTP/1.1 302 Found\r\nLocation: /portal\r\nContent-Length: 0\r\n\r\n')
+            else:
+                seen.append(await reader.readexactly(4))
+                await asyncio.sleep(.1)
+                writer.write(b'DELAYED')
+            await writer.drain()
+            writer.close()
+
+        connect = asyncio.open_connection
+        async with await asyncio.start_server(relay, '127.0.0.1', 0) as remote, \
+                   await asyncio.start_server(service.handle, '127.0.0.1', 0) as server:
+            async def local(host, port):
+                self.assertEqual((host, port), ('127.0.0.1', 18765))
+                return await connect(*remote.sockets[0].getsockname())
+
+            async def exchange(data):
+                reader, writer = await connect(*server.sockets[0].getsockname())
+                writer.write(data)
+                await writer.drain()
+                if writer.can_write_eof():
+                    writer.write_eof()
+                result = await asyncio.wait_for(reader.read(), 3)
+                writer.close()
+                return result
+
+            with patch.object(asyncio, 'open_connection', local):
+                service.port = server.sockets[0].getsockname()[1]
+                authority = f'127.0.0.1:{service.port}'.encode()
+                for path in (b'/', b'http://'+authority+b'/'):
+                    data = await exchange(b'GET '+path+b' HTTP/1.1\r\nHost: '+authority+b'\r\n\r\n')
+                    self.assertIn(b'LinkFusion hotspot reachable', data)
+                self.assertEqual(seen, [])
+                self.assertEqual(service.stats.trace, 'not requested')
+                data = await exchange(b'GET http://example.org/generate_204 HTTP/1.1\r\n\r\n')
+                self.assertTrue(data.startswith(b'HTTP/1.1 302 Found'))
+                self.assertIn(b'Location: /portal', data)
+                self.assertEqual(service.stats.http, 1)
+                self.assertEqual(service.stats.https, 0)
+                data = await exchange(b'CONNECT speed.cloudflare.com:443 HTTP/1.1\r\n\r\nDATA')
+                self.assertTrue(data.endswith(b'DELAYED'))
+                self.assertEqual(service.stats.trace, 'data returned')
+                self.assertEqual(service.stats.answered, 1)
+                self.assertEqual(service.stats.failed, 0)
+
     async def test_listener_lifetime_on_loopback(self):
         # Only substitute the private address check. Use real listener startup,
         # request rejection and automatic shutdown when the association disappears.
@@ -136,7 +211,8 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         proxy = web.WebProxy.__new__(web.WebProxy)
         proxy.closed = threading.Event()
         proxy.peer, proxy.gateway, proxy.mac = '127.0.0.1', '192.168.137.1', A.hex(':')
-        proxy.connected = proxy.requests = 0
+        proxy.connected = proxy.port = 0
+        proxy.stats = web.Statistics()
         self.assertTrue(proxy.refresh(dict(gateway=proxy.gateway, rows=[dict(ip=proxy.peer, mac=proxy.mac)])))
         seen = []
 
@@ -159,7 +235,9 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
                 data = await asyncio.wait_for(reader.read(), 3)
                 self.assertTrue(data.endswith(b'\r\n\r\nDATA'))
                 self.assertNotIn(b'secret', seen[0])
-                self.assertEqual(proxy.requests, 1)
+                self.assertEqual(proxy.stats.https, 1)
+                self.assertEqual(proxy.stats.answered, 1)
+                self.assertEqual((proxy.stats.down, proxy.stats.up), (4, 4))
                 writer.close()
                 self.assertFalse(proxy.refresh(dict(gateway=proxy.gateway, rows=[])))
                 self.assertTrue(proxy.closed.is_set())

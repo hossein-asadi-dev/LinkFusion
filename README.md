@@ -151,12 +151,25 @@ do not appear as ordinary DNS and TCP handshakes.
 
 For an optional workaround, select one device and click **Enable web proxy**.
 Set that Wi-Fi network's manual HTTP proxy to the displayed hotspot address
-and port on the device. Only HTTPS CONNECT to port 443 is supported. This
-uses the relay even if ordinary forwarding or DNS on the device is broken.
+and port on the device. Use the current values each time you start the
+proxy. It forwards HTTPS CONNECT on port 443 and bodyless HTTP GET/HEAD
+on port 80. The relay resolves the hostname and returns the actual site's
+response, including connectivity probes.
 Apps that ignore proxy settings still need working Windows sharing. The
 listener is bound to the private hotspot IPv4 address, accepts the selected
 device's IP only and stops if its association disappears or sharing ends.
 It makes no firewall changes. Local firewall policy can prevent connections.
+Open the exact **Test on device** URL (including http and the port) in
+the device browser. That page only checks the local connection. Follow
+its HTTPS link to check Internet access. The **Cloudflare** status in
+LinkFusion tracks CONNECT requests for speed.cloudflare.com for this
+session. If it stays at **not requested** after a DNS error, the browser
+has not sent that hostname through this proxy. Check the saved Wi-Fi
+proxy and try another browser. **Data returned** counts bytes from the
+remote side, which can include TLS errors. It cannot confirm that a page
+rendered. **HTTPS with data** compares tunnels with return traffic against
+accepted tunnels. HTTP replies can include redirects and errors.
+
 Use **Stop web proxy** and reset the device's Wi-Fi proxy to **None** when done.
 
 The device count reports Wi-Fi associations. Only a test from a connected

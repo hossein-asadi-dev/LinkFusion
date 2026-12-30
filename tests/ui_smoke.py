@@ -56,7 +56,12 @@ rows.selection_set(devices[0]['mac'])
 sharing.web_status()
 assert sharing.web['state'] == 'normal'
 with patch('hotspot.WebProxy') as web:
+ from hotspot_proxy import Statistics
+ web.return_value.stats = Statistics()
+ web.return_value.gateway, web.return_value.port = '192.168.137.1', 12345
  sharing.web.invoke()
+ assert 'http://192.168.137.1:12345/' in sharing.web_note['text']
+ assert 'HTTPS with data' in sharing.web_counts['text']
  web.assert_called_once_with('192.168.137.1', '192.168.137.2', devices[0]['mac'])
  sharing.web.invoke()
  web.return_value.close.assert_called_once()

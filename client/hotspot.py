@@ -195,6 +195,7 @@ class Sharing:
         self.web.pack(side='left')
         self.web_note = tk.Label(controls, fg=MUTED, bg=BG, anchor='w')
         self.web_note.pack(side='left', padx=8)
+        self.web_counts = tk.Label(self.table, fg=MUTED, bg=BG, anchor='w')
         self.table.tree.bind('<<TreeviewSelect>>', self.web_status, add='+')
         self.action = tk.Button(win, relief='flat', command=self.click, pady=8,
                                 font=('Segoe UI', 10, 'bold'), fg=BG)
@@ -214,13 +215,20 @@ class Sharing:
         if self.proxy:
             proxy = self.proxy
             self.web.config(text='Stop web proxy', state='normal', fg=GOLD)
-            note = (f'{proxy.peer}  ·  Manual Wi-Fi proxy   {proxy.gateway}   Port {proxy.port}'
-                    f'   ·   {proxy.requests} HTTPS tunnels')
+            note = (f'{proxy.peer}    ·    Wi-Fi proxy   {proxy.gateway}   Port {proxy.port}'
+                    f'    ·    Test on device   http://{proxy.gateway}:{proxy.port}/')
+            stats = proxy.stats
+            self.web_counts.config(text=(
+                f'HTTPS with data   {stats.answered}/{stats.https}    ·    HTTP replies   {stats.http}'
+                f'    ·    Errors   {stats.failed}    ·    ↓ {volume(stats.down)}   ↑ {volume(stats.up)}'
+                f'    ·    Cloudflare   {stats.trace}'))
+            self.web_counts.pack(fill='x', pady=(4, 0))
         else:
+            self.web_counts.pack_forget()
             available = row and pair(self.report.get('gateway'), row.get('ip'))
             self.web.config(text='Enable web proxy', state='normal' if available else 'disabled', fg=MINT)
-            note = ('Optional HTTPS fallback for '+row['ip']+' if websites do not open.'
-                    if available else 'Select a device with an IPv4 address to enable the optional HTTPS fallback.')
+            note = ('Optional web proxy for '+row['ip']+' if websites do not open.'
+                    if available else 'Select a device with an IPv4 address to enable the optional web proxy.')
         self.web_note.config(text=note, fg=MINT if self.proxy else MUTED)
 
     def toggle_web(self):
