@@ -10,3 +10,4 @@ server/start-udp text eol=lf
 *.ps1 text eol=crlf
 *.png binary
 *.ico binary
+guest/*.sh text eol=lf

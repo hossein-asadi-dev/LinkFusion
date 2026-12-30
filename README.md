@@ -8,14 +8,29 @@ It requires a Linux relay and a personal config. No relay access is bundled.
 
 ## Windows quick start
 
-Install 64-bit Python 3.13 with Tk and the Windows OpenSSH client. In
-PowerShell, run these commands from the repository root.
+On Windows x64, run `Setup.cmd` from the extracted project folder. This creates
+a private Python environment for this checkout, installs pinned packages,
+and verifies the sing-box binary for routing. If Python 3.13 x64 with Tk
+is missing, setup tries the Windows Package Manager. Enable the OpenSSH
+Client optional feature if needed. Run setup as your Windows user.
 
-```powershell
-py -3.13 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\LinkFusion.cmd
-```
+| PowerShell command | Purpose |
+| --- | --- |
+| `.\Setup.cmd -Mode Proxy` | UDP proxy only, without sing-box or WSL |
+| `.\Setup.cmd` | UDP proxy and optional TUN routing |
+| `.\Setup.cmd -Mode Full` | Also prepare MPTCP in a separate WSL 2 distribution |
+| `.\Setup.cmd -Mode Check` | Verify all three components without installing packages |
+| `.\LinkFusion.cmd` | Launch the client |
+
+Setup needs Internet access for missing packages. For an offline UDP/TUN
+install with Python already installed, pass `-Wheelhouse C:\wheels` and
+`-SingBox C:\runtime\sing-box.exe`. The wheels and executable must match
+the pinned hashes. Each Windows account stores profiles outside the checkout.
+Different checkouts under one account can see the same saved profiles.
+Avoid running multiple clients at once.
+
+Hosting your own relay? Follow the [Linux server guide](docs/server.md)
+for a fresh restricted installation and the first personal config.
 
 Start with UDP in local proxy mode. The files in `profiles/` use reserved
 documentation addresses and contain no credentials. Import a private config
@@ -707,14 +722,14 @@ The MPTCP check opens the sole authenticated client session.
 
 ### WSL setup
 
-Stage your own `%LOCALAPPDATA%\LinkFusion\runtime\LinkFusionLab.tar`
-archive and run `./Setup-WSL.ps1 -ArchiveSha256 <trusted-sha256>` using
-the expected digest from a trusted source. The distribution needs the marker
-`LinkFusionLab-1` in `/etc/linkfusion-image`, packages in `/opt/linkfusion/offline`,
-and a matching kernel and initramfs. The archive is not included. The script verifies the local archive,
-imports it and installs its signed Alpine packages offline. It picks WSL 2
-when the hypervisor is running, or WSL 1 otherwise. Use `--wsl` to force WSL
-when a native QEMU runtime is also installed.
+Enable WSL 2 with virtualization support before running
+`Setup.cmd -Mode Full`. This imports the pinned Alpine x86_64 minirootfs
+as `LinkFusionLab`, installs packages using Alpine's signed repositories
+and builds `/root/linkfusion.img` from `guest/`. The installation uses
+`%LOCALAPPDATA%\LinkFusionRuntime`. It does not need a prebuilt private
+guest image. If a download fails, fix WSL networking and repeat the command.
+Rerun setup after changing guest sources, with all LinkFusion sessions closed.
+The guest kernel is separate from the WSL kernel.
 
 ### Installing the system launcher
 

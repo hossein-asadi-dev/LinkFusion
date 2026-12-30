@@ -29,6 +29,28 @@ class AccessTests(unittest.TestCase):
         self.bundle, self.secret, self.grant = issue_access.issue(
             self.source, 'one', 'relay-one', separate_activation=True)
 
+    def test_first_grant_from_template_and_public_pins(self):
+        folder = self.file.parent
+        for key in ('known_hosts', 'linkfusion-server.pem'):
+            (folder/key).write_text(self.source['keys'][key])
+        template = {k: v for k, v in self.source.items() if k != 'keys'}
+        args = ['issue_access.py', str(self.file), 'first', 'home-first', str(folder),
+                '--pins', str(folder)]
+        with patch.object(sys, 'argv', args), patch('builtins.print'):
+            for invalid in (self.source, dict(template, server='192.0.2.2')):
+                self.file.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    issue_access.main()
+            self.file.write_text(json.dumps(template))
+            issue_access.main()
+        path = folder/'home-first'/'home-first.linkfusion.json'
+        profile = profiles.read(path)
+        self.assertEqual(profiles.modes(profile), ['UDP', 'MPTCP'])
+        grant = profiles.read_object(profiles.root()/'issued'/'home-first'/'grant.json')
+        self.assertNotIn('PRIVATE KEY', json.dumps(grant))
+        self.assertEqual(grant['certificate'], profile['keys']['linkfusion-client.pem'])
+        self.assertIn('start-restricted', relay_access.modify('', '', 'first', grant)[0])
+
     def test_default_issuer_one_file_or_text_no_prompts(self):
         profiles.install(profiles.decode_config(self.bundle, activation=self.secret))
         args = ['issue_access.py', 'relay-one', 'other', 'relay-other', str(self.file.parent)]

@@ -47,7 +47,8 @@ def issue(source, user, name, *, separate_activation=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', help='Installed profile with the relay pins')
+    parser.add_argument('source', help='Installed profile name, or a template JSON path with --pins')
+    parser.add_argument('--pins', type=Path, help='First setup: folder with verified known_hosts and linkfusion-server.pem')
     parser.add_argument('user')
     parser.add_argument('name', help='New profile name')
     parser.add_argument('out', type=Path, help='Parent directory for the private client folder')
@@ -55,7 +56,15 @@ def main():
                         help='Require a separate .lfkey file during import')
     args = parser.parse_args()
     name = profiles.identifier(args.name)
-    config, activation, grant = issue(profiles.load(args.source), args.user, name,
+    if args.pins:
+        source = profiles.validate(profiles.read_object(Path(args.source)))
+        if 'keys' in source:
+            raise ValueError('Use a template without credentials.')
+        source['keys'] = {key: config_keys.read_key(args.pins/key)
+                          for key in ('known_hosts', 'linkfusion-server.pem')}
+    else:
+        source = profiles.load(args.source)
+    config, activation, grant = issue(source, args.user, name,
                                       separate_activation=args.separate_activation)
     folder = profiles.root()/'issued'/name
     target = args.out/name/(name+'.linkfusion.json')
