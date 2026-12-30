@@ -6,9 +6,10 @@ import socket
 import struct
 import sys
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'client'))
+import dual
 import full_transport as ft
 import LinkFusionTun as helper
 import windows_routing as routing
@@ -83,6 +84,36 @@ class FullRoutingTests(unittest.TestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_hotspot_and_tun_use_the_same_full_session_budget(self):
+        for full, active, socks, allowed in (
+                (False, 63, False, True), (False, 64, False, False),
+                (True, 64, False, True), (True, 64, True, True),
+                (True, 255, False, True), (True, 255, True, True),
+                (True, 256, False, False), (True, 256, True, False)):
+            with self.subTest(full=full, active=active, socks=socks):
+                reader, writer = asyncio.StreamReader(), Mock()
+                host = b'example.org'
+                if socks:
+                    reader.feed_data(b'\x05\x01\x00\x05\x01\x00\x03'+bytes([len(host)])+host+b'\x01\xbb')
+                else:
+                    reader.feed_data(b'CONNECT example.org:443 HTTP/1.1\r\n\r\n')
+                streams = dict.fromkeys(range(active))
+                async def accept(stream_id, dest):
+                    self.assertEqual(dest, b'example.org:443')
+                    streams[stream_id-2**31].set_result(b'OK')
+                send = AsyncMock(side_effect=accept)
+                argv = ['udp.py', '--full'] if full else ['udp.py']
+                with patch.object(sys, 'argv', argv), patch.multiple(
+                        dual, streams=streams, lanes=[object()], send=send, relay=AsyncMock()):
+                    await dual.client(reader, writer)
+                response = writer.write.call_args.args[0]
+                if socks:
+                    self.assertEqual(response, ft.OK if allowed else ft.ERROR)
+                else:
+                    self.assertTrue(response.startswith(b'HTTP/1.1 200 ' if allowed else b'HTTP/1.1 503 '))
+                self.assertEqual(send.await_count, int(allowed))
+                self.assertEqual(len(streams), active+int(allowed))
+
     async def test_socks_connect_v6(self):
         reader = asyncio.StreamReader()
         reader.feed_data(b'\x01\x00\x05\x01\x00\x04'+socket.inet_pton(socket.AF_INET6,'2001:db8::3')+b'\x01\xbb')

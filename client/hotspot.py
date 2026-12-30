@@ -19,7 +19,8 @@ ERRORS = {
     'G': 'Windows did not assign the hotspot an IPv4 address.',
     'R': 'Another adapter was selected for sharing. Sharing stopped.',
     'V': 'Could not verify the temporary Wi-Fi session.',
-    'L': 'The hotspot stopped or the network changed. Check Windows settings.',
+    'L': 'Windows stopped the hotspot or changed its state. Check Mobile hotspot before restarting.',
+    'K': 'Windows changed the hotspot credentials. Check Mobile hotspot and turn it off before restarting.',
     'X': 'Could not confirm shutdown. Check Windows Mobile hotspot now.',
     'E': 'Hotspot control unavailable. Check Windows Mobile hotspot.',
 }
@@ -221,7 +222,9 @@ class Sharing:
             self.web_counts.config(text=(
                 f'HTTPS with data   {stats.answered}/{stats.https}    ·    HTTP replies   {stats.http}'
                 f'    ·    Errors   {stats.failed}    ·    ↓ {volume(stats.down)}   ↑ {volume(stats.up)}'
-                f'    ·    Cloudflare   {stats.trace}'))
+                f'    ·    Cloudflare   {stats.trace}'
+                + (f'    ·    Busy {stats.busy} / retried {stats.retried}' if stats.busy else '')),
+                wraplength=705, justify='left')
             self.web_counts.pack(fill='x', pady=(4, 0))
         else:
             self.web_counts.pack_forget()

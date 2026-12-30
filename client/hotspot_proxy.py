@@ -7,6 +7,9 @@ import threading
 import time
 
 
+BUSY = b'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\n\r\n'
+
+
 def pair(gateway, client):
     try:
         local, peer = map(ipaddress.IPv4Address, (gateway, client))
@@ -81,6 +84,7 @@ class Statistics:
     def __init__(self):
         self.https = self.answered = self.http = self.failed = 0
         self.down = self.up = 0
+        self.busy = self.retried = 0
         self.trace = 'not requested'
 
 
@@ -183,7 +187,12 @@ class WebProxy:
     async def handle(self, reader, writer):
         peer = writer.get_extra_info('peername')
         if (not peer or peer[0] != self.peer or self.closed.is_set()
-                or time.monotonic() >= self.expires or self.connected >= 32):
+                or time.monotonic() >= self.expires):
+            writer.close()
+            return
+        if self.connected >= 32:
+            self.stats.busy += 1
+            writer.write(BUSY)
             writer.close()
             return
         self.connected += 1
@@ -201,12 +210,30 @@ class WebProxy:
             trace = data.startswith(b'CONNECT speed.cloudflare.com:443 ')
             if trace:
                 self.stats.trace = 'connecting'
-            relay, upstream = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', 18765), 4)
-            upstream.write(data)
-            await upstream.drain()
-            response = await asyncio.wait_for(relay.readuntil(b'\r\n\r\n'), 20)
-            if not response.startswith((b'HTTP/1.1 200 ', b'HTTP/1.0 200 ')):
-                raise OSError('Relay refused connection')
+            # Only retry a busy local relay before accepting the CONNECT or
+            # forwarding any application data. Never replay a client request.
+            for attempt in range(2):
+                relay, upstream = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', 18765), 4)
+                upstream.write(data)
+                await upstream.drain()
+                response = await asyncio.wait_for(relay.readuntil(b'\r\n\r\n'), 20)
+                if response.startswith((b'HTTP/1.1 200 ', b'HTTP/1.0 200 ')):
+                    break
+                if not response.startswith(b'HTTP/1.1 503 '):
+                    if trace:
+                        self.stats.trace = 'relay 502' if response.startswith(b'HTTP/1.1 502 ') else 'refused'
+                    raise OSError('Relay refused connection')
+                self.stats.busy += 1
+                if attempt:
+                    if trace:
+                        self.stats.trace = 'relay busy'
+                    writer.write(BUSY)
+                    return
+                upstream.close()
+                await asyncio.sleep(1)
+                if self.closed.is_set() or time.monotonic() >= self.expires or writer.is_closing():
+                    return
+                self.stats.retried += 1
             established = True
             if plain is not None:
                 # The relay treats EOF as a full close. Keep the stream open
@@ -233,7 +260,7 @@ class WebProxy:
                 send.result()
                 await asyncio.wait_for(receive, 15)
         except (ValueError, EOFError, OSError, asyncio.LimitOverrunError, asyncio.TimeoutError):
-            if trace and self.stats.trace != 'data returned':
+            if trace and self.stats.trace in ('connecting', 'waiting for data'):
                 self.stats.trace = 'no reply' if established else 'connect failed'
             self.stats.failed += 1
             if not established:

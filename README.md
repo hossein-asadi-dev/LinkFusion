@@ -170,6 +170,15 @@ remote side, which can include TLS errors. It cannot confirm that a page
 rendered. **HTTPS with data** compares tunnels with return traffic against
 accepted tunnels. HTTP replies can include redirects and errors.
 
+In UDP Full Tunnel mode, hotspot CONNECT requests and Windows SOCKS
+requests share the same 256-stream limit. The device proxy accepts up
+to 32 simultaneous connections from the selected device. **Busy** counts
+capacity refusals. **Retried** counts negotiations retried once after
+the local relay reports HTTP 503, before forwarding application data.
+A 502 from the relay is reported separately. If Windows changes the
+hotspot or its routing, check the message in the LinkFusion dialog and
+verify the current proxy port when starting a new session.
+
 Use **Stop web proxy** and reset the device's Wi-Fi proxy to **None** when done.
 
 The device count reports Wi-Fi associations. Only a test from a connected

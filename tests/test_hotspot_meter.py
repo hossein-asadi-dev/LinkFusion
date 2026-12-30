@@ -207,6 +207,47 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
         finally:
             service.close()
 
+    async def test_retry_busy_relay_only_before_data(self):
+        for initial, result, retries in ((web.BUSY, b'200', 1), (web.BUSY, b'503', 1),
+                                          (b'HTTP/1.1 502 Bad Gateway\r\n\r\n', b'502', 0)):
+            service = web.WebProxy.__new__(web.WebProxy)
+            service.closed = threading.Event()
+            service.peer = service.gateway = '127.0.0.1'
+            service.connected = service.port = 0
+            service.stats = web.Statistics()
+            service.expires = time.monotonic()+15
+            attempts = []
+
+            async def relay(reader, writer):
+                attempts.append(await reader.readuntil(b'\r\n\r\n'))
+                if len(attempts) == 1 or result == b'503':
+                    writer.write(initial)
+                else:
+                    writer.write(b'HTTP/1.1 200 OK\r\n\r\n')
+                    writer.write(await reader.readexactly(4))
+                await writer.drain()
+                writer.close()
+
+            connect = asyncio.open_connection
+            async with await asyncio.start_server(relay, '127.0.0.1', 0) as remote, \
+                       await asyncio.start_server(service.handle, '127.0.0.1', 0) as server:
+                async def local(host, port):
+                    self.assertEqual((host, port), ('127.0.0.1', 18765))
+                    return await connect(*remote.sockets[0].getsockname())
+                with patch.object(asyncio, 'open_connection', local):
+                    reader, writer = await connect(*server.sockets[0].getsockname())
+                    writer.write(b'CONNECT speed.cloudflare.com:443 HTTP/1.1\r\n\r\nPING')
+                    data = await asyncio.wait_for(reader.read(), 4)
+                    writer.close()
+                    await writer.wait_closed()
+                self.assertEqual(data.split()[1], result)
+                self.assertEqual(data.count(b'PING'), int(result == b'200'))
+                self.assertEqual(service.stats.retried, retries)
+                self.assertEqual(len(attempts), retries+1)
+                self.assertEqual(len(set(attempts)), 1)
+                self.assertEqual(service.stats.trace, {b'200': 'data returned', b'502': 'relay 502',
+                                                      b'503': 'relay busy'}[result])
+
     async def test_forward_and_revoke(self):
         proxy = web.WebProxy.__new__(web.WebProxy)
         proxy.closed = threading.Event()

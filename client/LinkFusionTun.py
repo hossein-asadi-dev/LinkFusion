@@ -241,7 +241,7 @@ class Hotspot:
                     self.measure(code[1:])
                 elif code == b'?':
                     self.waiting = True
-                elif len(code) == 1 and code in b'0123456789UTBIFVLXEMRNG':
+                elif len(code) == 1 and code in b'0123456789UTBIFVLXEMRNGK':
                     if self.state != code:
                         self.snapshot = (0, b'')
                     self.state = code

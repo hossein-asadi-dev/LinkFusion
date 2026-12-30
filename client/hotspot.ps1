@@ -85,6 +85,15 @@ function Get-Tunnel {
     $all | Where-Object { $_.Name -eq 'LinkFusion-TUN' -and $_.OperationalStatus -eq 'Up' -and
         $_.GetIPProperties().UnicastAddresses.Address.IPAddressToString -contains '172.27.243.1' }
 }
+function Test-ActiveSharing {
+    # Preserve the binding check's specific error. A replaced Windows hotspot
+    # must not be stopped as if it still belonged to this session.
+    $script:failure='L'
+    if ($manager.TetheringOperationalState -ne 'On') { return $false }
+    $script:failure='K'
+    if (!(Test-Owned)) { return $false }
+    return Test-Binding
+}
 function Write-ClientStats {
     # Never include the access point credentials in the control messages.
     try {
@@ -154,7 +163,8 @@ try {
     }
     if (!$verified) { throw 'Cannot verify the shared adapter pair' }
     $count=-1
-    while ((Test-Owned) -and (Test-Binding)) {
+    while (Test-ActiveSharing) {
+        $failure='E'
         $current=[int]$manager.ClientCount
         if ($count -ne $current) {
             $count=$current
@@ -164,8 +174,7 @@ try {
         [Console]::WriteLine('?')
         if ([Console]::ReadLine() -ne '.') { return }
     }
-    $failure='L'
-    throw 'Binding changed'
+    throw 'Sharing session changed'
 } catch {
     [Console]::WriteLine($failure)
 } finally {

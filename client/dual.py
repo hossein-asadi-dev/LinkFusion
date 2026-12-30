@@ -1,6 +1,8 @@
 import asyncio as a, sys, os, struct, secrets, socket, ipaddress, pathlib, subprocess, time
 server=sys.platform!='win32'
 streams={}
+BASIC_STREAM_LIMIT=64
+FULL_STREAM_LIMIT=256
 # Only the loopback benchmark can request a trailer on its upload reply.
 benchmarks={}
 class Benchmark:
@@ -119,7 +121,7 @@ async def connect(i,host,port):
  try:
   bench=os.getenv('LINKFUSION_BENCH')=='1' and host=='127.0.0.1' and port==19841
   if extended and not bench:
-   if len(streams)>=256:raise ValueError()
+   if len(streams)>=FULL_STREAM_LIMIT:raise ValueError()
    if host==ft.UOT:return await datagrams(i)
    ip,port=await ft.destination(host,port,socket.SOCK_STREAM,excluded)
   else:
@@ -143,14 +145,21 @@ async def client(r,w):
  socks=False
  try:
   first=await a.wait_for(r.readexactly(1),10)
-  socks=first==b'\x05' and '--full' in sys.argv
+  full='--full' in sys.argv
+  socks=first==b'\x05' and full
   if socks:
    dest=await a.wait_for(ft.socks_connect(r,w),10)
   else:
    req=first+await a.wait_for(r.readuntil(b'\r\n\r\n'),10)
    method,dest,_=req.split(b'\r\n')[0].split()
    if method!=b'CONNECT':raise ValueError()
-  if not lanes or len(streams)>=(256 if socks else 64): raise ValueError()
+  # Full Tunnel multiplexes Windows SOCKS traffic and hotspot HTTP CONNECT
+  # over the same session. Apply one budget regardless of the frontend.
+  if not lanes: raise ValueError()
+  if len(streams)>=(FULL_STREAM_LIMIT if full else BASIC_STREAM_LIMIT):
+   w.write(ft.ERROR if socks else b'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\n\r\n')
+   w.close()
+   return
   f=streams[i]=a.get_running_loop().create_future()
   await send(i+2**31,dest)
   if await a.wait_for(f,18)!=b'OK': raise ValueError()
