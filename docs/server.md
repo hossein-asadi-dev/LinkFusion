@@ -160,9 +160,9 @@ approve UAC and run the same check with `--noproxy "*"` instead of
 `--proxy http://127.0.0.1:18765`. Disconnect and check normal access again.
 Leave Kill Switch off during initial testing.
 
-For more users use [LinkFusion Admin](../README.md#linkfusion-admin)
+For more users use [LinkFusion Admin](admin.md#linkfusion-admin)
 with a separate existing administrative SSH identity, or follow the
-[command-line workflow](../README.md#manage-individual-access-on-a-restricted-relay).
+[command-line workflow](admin.md#manage-individual-access-on-a-restricted-relay).
 To revoke the example user, run only when intended
 
 ```sh
