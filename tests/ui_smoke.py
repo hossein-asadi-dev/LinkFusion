@@ -8,7 +8,8 @@ exec(s.split('root.after(100,lambda:scan')[0])
 root.withdraw();root.update_idletasks()
 print(root.winfo_reqwidth(),root.winfo_reqheight(),root.winfo_screenheight())
 assert relay.get()=='' and not picker['values']
-assert connect_btn['state']=='disabled' and not supported
+assert quick_import.winfo_manager()=='pack'
+assert connect_btn.instate(['disabled']) and not supported
 from test_profiles import identity,certificate
 from unittest.mock import patch
 def fail_dialog(title,message,**kwargs):
@@ -21,6 +22,25 @@ assert history_window.delete.instate(['disabled'])
 assert history_window.export_button.instate(['disabled'])
 history_window.destroy()
 assert choices[False][2]['text'].endswith('SELECTED')
+from types import SimpleNamespace
+dashboard_errors=[]
+def record_callback_error(kind,error,trace):
+ import traceback
+ dashboard_errors.append(''.join(traceback.format_exception(kind,error,trace)))
+root.report_callback_exception=record_callback_error
+root.geometry('940x550')
+root.attributes('-alpha',0)
+root.deiconify()
+root.update()
+assert workspace.yview()[1]-workspace.yview()[0]<1
+workspace.yview_moveto(1)
+root.update()
+assert workspace.yview()[1]==1 and status.winfo_ismapped()
+assert choices[False][0].winfo_rooty()>=root.winfo_rooty()
+workspace.yview_moveto(0)
+root.withdraw()
+root.geometry('')
+
 class Test:
  stdin=io.BytesIO()
  def poll(self):return None
@@ -113,12 +133,13 @@ mode.set('UDP');assert not mode_area.winfo_manager()
 mode.set('MPTCP');assert mode_area.winfo_manager()
 proc=None
 ready=False
-assert radios['SSH']['state']=='disabled'
+assert radios['SSH'].instate(['disabled'])
 sample=assets.parent/'profiles'/'office.json'
 with patch.object(filedialog,'askopenfilename',return_value=str(sample)):
  import_profile()
 assert relay.get()=='Office' and 'Office' in picker['values']
-assert not supported and connect_btn['state']=='disabled'
+assert not supported and connect_btn.instate(['disabled'])
+assert not quick_import.winfo_manager()
 assert (profiles.root()/'selected.txt').read_text()=='office'
 assert profile_menu.entrycget(1,'state')=='normal'
 editor=open_editor(True)
@@ -195,21 +216,21 @@ editor.submit()
 assert relay.get()=='Travel' and launcher=='restricted'
 profiles.save(dict(profiles.load('travel'),name='classic',launcher='classic',keys=files|certificate()))
 relay.set('Classic')
-assert radios['SSH']['state']=='normal' and routing['state']=='normal'
+assert radios['SSH'].instate(['!disabled']) and routing.instate(['!disabled'])
 whole.set(True)
 mode.set('SSH')
-assert not whole.get() and routing['state']=='disabled'
+assert not whole.get() and routing.instate(['disabled'])
 mode.set('UDP')
 whole.set(True)
-assert routing['state']=='normal' and '443' in route_note['text']
-assert full_box['state']=='normal' and kill_box['state']=='disabled'
+assert routing.instate(['!disabled']) and '443' in route_note['text']
+assert full_box.instate(['!disabled']) and kill_box.instate(['disabled'])
 full_tunnel.set(True)
-assert kill_box['state']=='normal' and 'IPv6' in route_note['text']
+assert kill_box.instate(['!disabled']) and 'IPv6' in route_note['text']
 kill_switch.set(True)
 assert 'Disconnect' in route_note['text']
 whole.set(False)
 assert not full_tunnel.get() and not kill_switch.get()
-assert full_box['state']=='disabled' and kill_box['state']=='disabled'
+assert full_box.instate(['disabled']) and kill_box.instate(['disabled'])
 mode.set('MPTCP')
 def wait_for(predicate):
  deadline=time.monotonic()+3
@@ -227,7 +248,6 @@ wait_for(lambda:not scanning)
 assert beats==[True] and len(tree.selection())==3
 active=list(tree.selection());ready=True
 tree.focus('10.0.1.1')
-from types import SimpleNamespace
 toggle(SimpleNamespace(keysym='space'))
 assert tree.set('10.0.1.1','state')=='Will drop'
 assert tree.set('10.0.0.1','state')=='Active'
@@ -257,6 +277,7 @@ ready=False
 events.put((proc,proc.caption,b'ready'))
 tick()
 assert test_run.auto and proc.stdin.getvalue()==b'T'
+assert badge['text'].endswith('Connected') and session['text']==proc.caption
 events.put((proc,proc.caption,b'selection 1 calibrated {"down":[1,2],"up":[2],"combined":[10.34,3.8]}'))
 tick()
 assert test_run is None and 'Ethernet 2 + Wi-Fi' in testnote['text']
@@ -271,6 +292,21 @@ for trial in (True,False):
  assert testnote['text'].startswith('Trying')==trial
  assert testnote['text'].endswith('Upload  Ethernet 2 + Wi-Fi')
  assert values[0]['text']=='0.00' and combined_fields[0]['text'].endswith('10.34 Mbps')
+assert ping_note['text']=='Wi-Fi'
+root.deiconify()
+root.update()
+cell=tree.labels[(active[0],'down')]
+cell.event_generate('<Button-1>',x=5,y=5)
+root.update()
+assert active[0] not in tree.selection() and tree.set(active[0],'state')=='Will drop'
+cell.event_generate('<Button-1>',x=5,y=5)
+root.update()
+assert active[0] in tree.selection() and tree.set(active[0],'state')=='Active'
+root.withdraw()
+graph.inspect(SimpleNamespace(x=graph.right))
+assert graph.find_withtag('cursor') and '0.00 Mbps' in graph.peak.get()
+graph.clear(None)
+assert not graph.find_withtag('cursor')
 speed_test()
 events.put((proc,proc.caption,b'selection 1 calibrated {}'))
 events.put((proc,proc.caption,b'selection 2 testing Download 1+2'))
@@ -310,12 +346,15 @@ for i,rate in enumerate((2,3,4.5)):
  events.put((proc,'',b'comparison '+json.dumps(data).encode()))
 tick()
 assert '+50%' in report_window.gain['text']
+report_window.update_result(dict(share=[65,35],retries=5,ack_ms=16))
+assert report_window.split.winfo_manager()=='grid'
+assert float(report_window.split_fill.place_info()['relwidth'])==.65
 report_window.update_result(dict(bulk=True,rerouted=4096))
 assert '4.0 KiB' in report_window.download['text']
 report_window.hide()
 assert proc.stdin.getvalue()==b'CX'
 finish_comparison('Canceled')
-assert not report_window.running and testbutton['state']=='normal'
+assert not report_window.running and testbutton.instate(['!disabled'])
 report_window.state_running(True)
 events.put((proc,'',b'comparison {"done":"Complete","down":[1,2],"up":[2],"combined":[11.1,3.5]}'))
 tick()
@@ -343,7 +382,7 @@ assert combined_fields[1]['text'].endswith('12.20 Mbps')
 assert combined_fields[0]['text'].endswith('11.10 Mbps')
 relay.set('Travel')
 relay_session.set(True)
-assert relay_box.winfo_manager() and auto_box['state']=='disabled'
+assert relay_box.winfo_manager() and auto_box.instate(['disabled'])
 show_comparison()
 assert 'Connect / Apply' in testnote['text']
 proc.direct=True
@@ -512,7 +551,7 @@ report_window.update_result(dict(point=dict(start=0,time=1,size=1000000,rate=9,l
 with patch.object(adaptive_history,'save',side_effect=sqlite3.OperationalError('read only')):
  finish_comparison('Canceled')
 assert 'Could not save' in report_window.choice['text'] and chart.points
-assert not report_window.running and testbutton['state']=='normal'
+assert not report_window.running and testbutton.instate(['!disabled'])
 proc.adapters=['Wi-Fi']
 active=active[:1]
 report_window.owner=None
@@ -552,4 +591,5 @@ with patch.object(sp,'Popen') as launch:
   assert not scratch.exists()
 root.destroy()
 sandbox.cleanup()
+assert not dashboard_errors, dashboard_errors
 print('OK')

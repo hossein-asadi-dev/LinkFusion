@@ -2,12 +2,13 @@
 from io import BytesIO
 import secrets
 import tkinter as tk
+import client_theme as ui
 from tkinter import ttk
 
 from hotspot_proxy import WebProxy, pair
 
-BG, CARD, TEXT, MUTED = '#0b1322', '#142239', '#f3f8ff', '#a3b6d2'
-MINT, GOLD = '#48e2bc', '#ffce79'
+BG, CARD, TEXT, MUTED = ui.BG, ui.CARD, ui.TEXT, ui.MUTED
+MINT, GOLD = ui.DOWN, ui.GOLD
 ERRORS = {
     'B': 'Windows is already sharing a connection. Stop that share first.',
     'U': 'This PC needs Wi-Fi hotspot support and Windows 11 24H2 or newer.',
@@ -65,15 +66,15 @@ class DeviceTable(tk.Frame):
         super().__init__(parent, bg=BG)
         bar = tk.Frame(self, bg=BG)
         bar.pack(fill='x', pady=(10, 5))
-        tk.Label(bar, text='CONNECTED DEVICES', fg=MUTED, bg=BG,
-                 font=('Segoe UI', 9, 'bold')).pack(side='left')
+        tk.Label(bar, text='Connected devices', fg=TEXT, bg=BG,
+                 font=(ui.STRONG, 13)).pack(side='left')
         tk.Label(bar, text='Traffic this session', fg=MUTED, bg=BG).pack(side='right')
         columns = ('Device', 'Address', '↓ Mbps', '↑ Mbps', 'Received', 'Sent', 'Total')
         frame = tk.Frame(self, bg=BG)
         frame.pack(fill='x')
         self.tree = ttk.Treeview(frame, show='headings', columns=columns, height=3,
                                  selectmode='browse')
-        for index, (name, width) in enumerate(zip(columns, (150, 117, 78, 78, 92, 92, 96))):
+        for index, (name, width) in enumerate(zip(columns, (160, 128, 84, 84, 98, 98, 102))):
             anchor = 'w' if index < 2 else 'center'
             self.tree.heading(name, text=name, anchor=anchor)
             self.tree.column(name, anchor=anchor, width=width, minwidth=60)
@@ -141,9 +142,7 @@ class Sharing:
         self.report = {}
         self.proxy = None
         self.state = 'O'
-        self.button = tk.Button(toolbar, text='Wi-Fi Hotspot', command=self.open,
-                                relief='flat', bg=CARD, fg=TEXT, padx=13, pady=7)
-        self.button.pack(side='right')
+        self.button = ui.navigation(toolbar, '\ue701', 'Hotspot', self.open)
 
     def open(self):
         if self.dialog is not None:
@@ -158,26 +157,27 @@ class Sharing:
         top = tk.Frame(win, bg=BG)
         top.pack(fill='x')
         tk.Label(top, text='Wi-Fi Hotspot', bg=BG, fg=TEXT,
-                 font=('Segoe UI', 15, 'bold')).pack(side='left')
+                 font=(ui.STRONG, 16)).pack(side='left')
         self.badge = tk.Label(top, bg=BG, font=('Segoe UI', 10, 'bold'))
         self.badge.pack(side='right')
         self.note = tk.Label(win, bg=BG, fg=MUTED, anchor='w', justify='left',
-                             wraplength=415, width=55, height=3)
+                             wraplength=545, width=70, height=2)
         self.note.pack(fill='x', pady=(3, 10))
-        panel = tk.Frame(win, bg=CARD, padx=12, pady=12)
+        panel = tk.Frame(win, bg=CARD, padx=18, pady=16)
+        panel.columnconfigure(1, weight=1)
         panel.pack(fill='x')
         self.name = tk.StringVar(win)
         self.password = tk.StringVar(win)
         for i, (caption, field) in enumerate((('Network', self.name), ('Password', self.password))):
             tk.Label(panel, text=caption, bg=CARD, fg=MUTED).grid(row=i, column=0, sticky='w', pady=6)
             entry = tk.Entry(panel, textvariable=field, state='readonly', readonlybackground=CARD,
-                             fg=TEXT, relief='flat', width=26, font=('Consolas', 11))
+                             fg=TEXT, relief='flat', width=26, font=('Consolas', 11) if i else (ui.STRONG, 13))
             entry.grid(row=i, column=1, padx=12, sticky='w')
         self.secret = entry
         self.qr_button = tk.Button(panel, command=self.toggle_qr, text='Show QR',
-                                   relief='flat', bg=BG, fg=MINT, width=9)
+                                   relief='flat', bg=MINT, fg=BG, width=10, pady=4)
         self.qr_button.grid(row=0, column=2)
-        self.reveal = tk.Button(panel, command=self.toggle, relief='flat', bg=BG, fg=MINT, width=9)
+        self.reveal = tk.Button(panel, command=self.toggle, relief='flat', bg=ui.PANEL, fg=TEXT, width=10, pady=4)
         self.reveal.grid(row=1, column=2)
         self.qr_panel = tk.Frame(panel, bg=CARD)
         self.qr_view = tk.Label(self.qr_panel, bg='white', borderwidth=0, highlightthickness=0)
@@ -192,9 +192,9 @@ class Sharing:
         controls = tk.Frame(self.table, bg=BG)
         controls.pack(fill='x', pady=(6, 0))
         self.web = tk.Button(controls, text='Enable web proxy', command=self.toggle_web,
-                             bg=CARD, fg=MINT, relief='flat', padx=8)
+                             bg=ui.PANEL, fg=MINT, relief='flat', padx=10, pady=5)
         self.web.pack(side='left')
-        self.web_note = tk.Label(controls, fg=MUTED, bg=BG, anchor='w')
+        self.web_note = tk.Label(controls, fg=MUTED, bg=BG, anchor='w', wraplength=600, justify='left')
         self.web_note.pack(side='left', padx=8)
         self.web_counts = tk.Label(self.table, fg=MUTED, bg=BG, anchor='w')
         self.table.tree.bind('<<TreeviewSelect>>', self.web_status, add='+')
@@ -332,9 +332,8 @@ class Sharing:
         busy = self.state in ('W', 'Q')
         error = ERRORS.get(self.state)
         caption = ('Hotspot  ·  '+self.state if active else 'Hotspot…' if busy
-                   else 'Check hotspot' if error else 'Wi-Fi Hotspot')
-        self.button.config(text=caption, bg=MINT if active else CARD,
-                           fg=BG if active else GOLD if error else TEXT)
+                   else 'Check hotspot' if error else 'Hotspot')
+        self.button.config(text=caption, bg=BG, fg=MINT if active else GOLD if error else MUTED)
         if self.dialog is None:
             return
         if active:
@@ -366,4 +365,4 @@ class Sharing:
         stop = active or self.state == 'W'
         self.action.config(text='Stop sharing' if stop else 'Start sharing',
                            state='normal' if proc and self.state != 'Q' else 'disabled',
-                           bg=GOLD if stop else MINT)
+                           bg=ui.PANEL if stop else MINT, fg=ui.RED if stop else BG)

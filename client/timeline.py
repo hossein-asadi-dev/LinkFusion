@@ -2,12 +2,13 @@
 from bisect import bisect_left, bisect_right
 import math
 import tkinter as tk
+import client_theme as ui
 from tkinter import ttk
 from stability import MIN_SPEED_SAMPLE
 
-BG, GRID, MUTED = '#0b1322', '#2a405e', '#abc0dc'
-TOTAL, LINKS = '#ffffff', ('#48e2bc', '#70b5ff')
-AMBER, RED = '#ffce79', '#ff8594'
+BG, GRID, MUTED = ui.BG, ui.EDGE, ui.MUTED
+TOTAL, LINKS = ui.TEXT, (ui.DOWN, ui.UP)
+AMBER, RED = ui.GOLD, ui.RED
 CHARTS = (('Upload', 'speed', 'Mbps'), ('KCP retries', 'retry', '%'),
           ('Mean ACK', 'ack', 'ms'), ('Upload share', 'share', '%'))
 
@@ -29,22 +30,22 @@ class Timeline(tk.Toplevel):
         self.transient(parent)
         self.protocol('WM_DELETE_WINDOW',self.withdraw)
         self.title('Relay · Stability timeline')
-        self.minsize(720,460)
+        self.minsize(810,550)
         bar = tk.Frame(self,bg=BG)
         bar.pack(fill='x')
+        tk.Label(bar, text='Stability timeline', bg=BG, fg=TOTAL,
+                 font=(ui.STRONG, 14)).pack(side='left', padx=(0, 20))
         for label, fn in [('Lowest speed',self.lowest),('Previous',lambda:self.step(-1)),
                           ('Next',lambda:self.step(1)),('Live / latest',self.latest)]:
-            ttk.Button(bar,text=label,command=fn).pack(side='left',padx=(0,5))
+            ttk.Button(bar, text=label, command=fn, style='Compact.TButton').pack(side='left',padx=(0,5))
         self.zoom = tk.BooleanVar()
-        tk.Checkbutton(bar,text='60 s window',variable=self.zoom,command=self.draw,
-                       bg=BG,fg=TOTAL,selectcolor=GRID,activebackground=BG,
-                       activeforeground=TOTAL).pack(side='right')
-        self.canvas = c = tk.Canvas(self,width=860,height=450,bg=BG,highlightthickness=0)
+        ttk.Checkbutton(bar, text='60 s window', style='Zoom.TCheckbutton', variable=self.zoom, command=self.draw).pack(side='right')
+        self.canvas = c = tk.Canvas(self,width=960,height=432,bg=ui.CARD,highlightthickness=0)
         c.pack(fill='both',expand=True,pady=(8,0))
-        self.status = tk.Label(self,bg=BG,fg=TOTAL,anchor='w',justify='left',height=2,
-                               wraplength=680,font=('Segoe UI',10,'bold'))
+        self.status = tk.Label(self,bg=ui.CARD,padx=10,fg=TOTAL,anchor='w',justify='left',height=2,
+                               wraplength=680,font=(ui.STRONG,11))
         self.status.pack(fill='x')
-        self.reason = tk.Label(self,bg=BG,fg=AMBER,anchor='w',justify='left',height=2,
+        self.reason = tk.Label(self,bg=ui.CARD,padx=10,fg=AMBER,anchor='w',justify='left',height=2,
                                wraplength=680,font=('Segoe UI',9))
         self.reason.pack(fill='x')
         self.decisions = ttk.Combobox(self,state='readonly')
@@ -142,8 +143,8 @@ class Timeline(tk.Toplevel):
             self.status.config(text='Waiting for the first upload…')
             return
         self.left, self.right = 116, max(550,c.winfo_width()-117)
-        self.status.configure(wraplength=max(680,c.winfo_width()-10))
-        self.reason.configure(wraplength=max(680,c.winfo_width()-10))
+        self.status.configure(wraplength=max(680,c.winfo_width()-26))
+        self.reason.configure(wraplength=max(680,c.winfo_width()-26))
         self.height = (max(320,c.winfo_height())-58)/4
         end = max(1,self.times[-1],self.routes[-1]['time'] if self.routes else 0)
         self.start = 0
@@ -170,7 +171,7 @@ class Timeline(tk.Toplevel):
             cap = 100 if key=='share' else max(1,math.ceil(peak))
             colors = ([TOTAL] if key=='speed' else []) + list(LINKS[:len(self.names)])
             self.plots.append((top,bottom,cap,colors))
-            c.create_text(4,(top+bottom)/2,anchor='w',text=label+'\n'+unit,fill=MUTED)
+            c.create_text(10,(top+bottom)/2,anchor='w',text=label+'\n'+unit,fill=MUTED)
             for y,value in ((top,cap),(bottom,0)):
                 c.create_line(self.left,y,self.right,y,fill=GRID)
                 c.create_text(self.left-6,y,anchor='e',text=str(value),fill=MUTED)
@@ -211,7 +212,7 @@ class Timeline(tk.Toplevel):
                 text = '—'
                 if v is not None:
                     y = bottom-(bottom-top)*v/cap
-                    c.create_oval(x-4,y-4,x+4,y+4,fill=color,outline=BG,tags='cursor')
+                    c.create_oval(x-4,y-4,x+4,y+4,fill=color,outline=ui.CARD,tags='cursor')
                     text = f'{v:.2f} {unit}'
                 c.create_text(self.right+10,top+7+k*17,text=text,anchor='w',fill=color,tags='cursor')
         route = 'Adaptive · all links' if self.adaptive else 'Fixed · all links'

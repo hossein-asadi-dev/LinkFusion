@@ -1,6 +1,7 @@
 """Create connection configs from a relay address and client credentials."""
 from pathlib import Path
 import tkinter as tk
+import client_theme as ui
 from tkinter import ttk, messagebox, filedialog, simpledialog
 
 import config_keys as keys
@@ -43,23 +44,25 @@ def installed(folder):
 
 class TextImport(tk.Toplevel):
     def __init__(self, parent, on_saved):
-        super().__init__(parent, bg='#0b1322', padx=18, pady=16)
+        super().__init__(parent, bg=ui.BG, padx=18, pady=16)
         self.on_saved = on_saved
         self.title('Import config text')
         self.transient(parent)
         self.resizable(False, False)
+        tk.Label(self, text='Import text', bg=ui.BG, fg=ui.TEXT, font=(ui.STRONG, 16)).pack(anchor='w', pady=(0, 5))
         tk.Label(self, text='Paste a linkfusion:// config or JSON from a trusted source.',
-                 fg='#f3f8ff', bg=self['bg']).pack(anchor='w')
-        self.text = tk.Text(self, width=58, height=6, wrap='char', undo=False,
-                            bg='#142239', fg='#f3f8ff', insertbackground='white',
+                 fg=ui.TEXT, bg=self['bg']).pack(anchor='w')
+        self.text = tk.Text(self, width=70, height=9, wrap='char', undo=False,
+                            bg=ui.FIELD, fg=ui.TEXT, insertbackground=ui.TEXT, relief='flat',
+                            highlightbackground=ui.EDGE, highlightcolor=ui.UP, highlightthickness=1,
                             padx=8, pady=8, font=('Consolas', 10))
         self.text.pack(pady=10)
         tk.Label(self, text='This text can contain private keys. Keep it confidential.',
-                 fg='#ffce79', bg=self['bg']).pack(anchor='w')
+                 fg=ui.GOLD, bg=self['bg']).pack(anchor='w')
         actions = tk.Frame(self, bg=self['bg'])
         actions.pack(fill='x', pady=(12, 0))
         ttk.Button(actions, text='Paste', command=self.paste).pack(side='left')
-        ttk.Button(actions, text='Import', command=self.submit).pack(side='right')
+        ttk.Button(actions, text='Import', style='Primary.TButton', command=self.submit).pack(side='right')
         ttk.Button(actions, text='Cancel', command=self.destroy).pack(side='right', padx=8)
         self.bind('<Escape>', lambda _: self.destroy())
         self.bind('<Control-Return>', lambda _: self.submit())
@@ -93,7 +96,7 @@ class ProfileEditor(tk.Toplevel):
         data = profiles.load(selected) if editing else initial or {}
         if '_envelope' in data:
             raise ValueError('Activated configs are read-only.')
-        super().__init__(parent, bg='#0b1322', padx=20, pady=14)
+        super().__init__(parent, bg=ui.BG, padx=20, pady=14)
         self.original = data.get('name') if editing else None
         self.on_saved = on_saved
         self.keys = data.get('keys', {}).copy()
@@ -104,48 +107,62 @@ class ProfileEditor(tk.Toplevel):
         self.fields = {}
         self.labels = {}
 
-        def label(text, row):
-            tk.Label(self, text=text, bg=self['bg'], fg='#f3f8ff').grid(
-                row=row, column=0, sticky='w', padx=(0, 20), pady=3)
+        tk.Label(self, text=self.title(), bg=ui.BG, fg=ui.TEXT,
+                 font=(ui.STRONG, 16)).grid(row=0, column=0, sticky='w', pady=(0, 14))
 
-        def field(key, title, row, default='', choices=None):
-            label(title, row)
+        def group(title, column):
+            frame = tk.Frame(self, bg=ui.CARD, padx=16, pady=14)
+            frame.grid(row=1, column=column, sticky='nsew', padx=(14 if column else 0, 0))
+            tk.Label(frame, text=title, bg=ui.CARD, fg=ui.TEXT,
+                     font=(ui.STRONG, 13)).grid(row=0, column=0, columnspan=3, sticky='w', pady=(0, 8))
+            return frame
+
+        connection = group('Connection', 0)
+        credentials = group('Client credentials', 1)
+
+        def field(key, title, index, default='', choices=None):
+            row, col = 1 + 2*(index//2), index % 2
+            tk.Label(connection, text=title, bg=ui.CARD, fg=ui.MUTED).grid(
+                row=row, column=col, sticky='w', padx=(14*col, 0), pady=(6, 3))
             value = tk.StringVar(self, value=data.get(key, default))
             self.fields[key] = value
             if choices:
-                widget = ttk.Combobox(self, textvariable=value, width=28,
+                widget = ttk.Combobox(connection, textvariable=value, width=17,
                                       values=choices, state='readonly')
             else:
-                widget = ttk.Entry(self, textvariable=value, width=30)
-            widget.grid(row=row, column=1, columnspan=2, sticky='ew', pady=2)
+                widget = ttk.Entry(connection, textvariable=value, width=18)
+            widget.grid(row=row+1, column=col, sticky='ew', padx=(14*col, 0))
             return widget
 
         name = field('name', 'Config name', 0)
         field('server', 'Server IPv4', 1)
         field('launcher', 'UDP launcher', 2, 'restricted', profiles.LAUNCHERS)
-        field('user', 'SSH username', 3, 'linkfusion')
-        field('ssh_port', 'SSH port', 4, 22)
-        field('udp_port', 'UDP port', 5, 42002)
-        field('mptcp_port', 'MPTCP port', 6, 42001)
-        field('speed_test', 'Speed test', 7, 'Cloudflare', ('Cloudflare', 'MCI'))
+        field('speed_test', 'Speed test', 3, 'Cloudflare', ('Cloudflare', 'MCI'))
+        field('user', 'SSH username', 4, 'linkfusion')
+        field('ssh_port', 'SSH port', 5, 22)
+        field('udp_port', 'UDP port', 6, 42002)
+        field('mptcp_port', 'MPTCP port', 7, 42001)
         for row, (key, title) in enumerate(zip(keys.FILES, (
                 'SSH client key', 'SSH known_hosts', 'MPTCP client cert',
-                'MPTCP client key', 'MPTCP server cert')), 8):
-            label(title, row)
-            self.labels[key] = tk.Label(self, bg=self['bg'], fg='#48e2bc', anchor='w')
-            self.labels[key].grid(row=row, column=1, sticky='w')
-            actions = tk.Frame(self, bg=self['bg'])
-            actions.grid(row=row, column=2, sticky='e')
-            ttk.Button(actions, text='Browse…', command=lambda k=key: self.browse(k)).pack(side='left')
-            ttk.Button(actions, width=6, text='Clear', command=lambda k=key: self.clear(k)).pack(side='left')
-        tk.Label(self, bg=self['bg'], fg='#a3b6d2', anchor='w', wraplength=430, justify='left',
-                 text='UDP needs both SSH files. MPTCP needs all three certificate and key files. '
-                      'Use only client keys. Saved credentials are protected by Windows.').grid(
-                          row=13, column=0, columnspan=3, sticky='ew', pady=10)
-        actions = tk.Frame(self, bg=self['bg'])
-        actions.grid(row=14, column=0, columnspan=3, sticky='e')
-        ttk.Button(actions, text='Cancel', command=self.destroy).pack(side='left', padx=8)
-        ttk.Button(actions, text='Save config', command=self.submit).pack(side='left')
+                'MPTCP client key', 'MPTCP server cert')), 1):
+            tk.Label(credentials, text=title, bg=ui.CARD, fg=ui.TEXT).grid(row=row, column=0, sticky='w')
+            self.labels[key] = tk.Label(credentials, bg=ui.CARD, fg=ui.DOWN, width=8)
+            self.labels[key].grid(row=row, column=1, padx=8)
+            actions = tk.Frame(credentials, bg=ui.CARD)
+            actions.grid(row=row, column=2, sticky='e', pady=5)
+            ttk.Button(actions, text='Browse…', style='Credential.Compact.TButton',
+                       command=lambda k=key: self.browse(k)).pack(side='left')
+            ttk.Button(actions, width=5, text='Clear', style='Credential.Compact.TButton',
+                       command=lambda k=key: self.clear(k)).pack(side='left', padx=(6, 0))
+        tk.Label(credentials, bg=ui.CARD, fg=ui.MUTED, anchor='w', wraplength=355, justify='left',
+                 text='UDP needs both SSH files. MPTCP needs all three certificate and key files.').grid(
+                     row=6, column=0, columnspan=3, sticky='ew', pady=(14, 0))
+        actions = tk.Frame(self, bg=ui.BG)
+        actions.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(16, 0))
+        tk.Label(actions, bg=ui.BG, fg=ui.MUTED,
+                 text='Use only client keys. Saved credentials are protected by Windows.').pack(side='left')
+        ttk.Button(actions, text='Save config', style='Primary.TButton', command=self.submit).pack(side='right')
+        ttk.Button(actions, text='Cancel', command=self.destroy).pack(side='right', padx=8)
         self.refresh()
         self.grab_set()
         name.focus_set()

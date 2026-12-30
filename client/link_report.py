@@ -1,5 +1,6 @@
 """Non-modal comparison report. Keep partial results visible after disconnect."""
 import tkinter as tk
+import client_theme as ui
 from tkinter import ttk, messagebox
 from link_test import TESTS, UPLOAD_MB
 import relay_upload
@@ -15,40 +16,46 @@ LOAD = 'Adaptive load'
 
 class LinkReport(tk.Toplevel):
     def __init__(self, parent, begin, cancel, show_history):
-        super().__init__(parent, bg='#0b1322', padx=20, pady=18)
+        super().__init__(parent, bg=ui.BG, padx=20, pady=18)
         self.title('Link comparison')
         self.resizable(False, False)
         self.transient(parent)
         self.begin, self.cancel = begin, cancel
         self.running = False
         self.protocol('WM_DELETE_WINDOW', self.hide)
-        self.columnconfigure(0, minsize=196)
+        self.columnconfigure(0, minsize=218)
         for i in (1, 2):
-            self.columnconfigure(i, minsize=165)
+            self.columnconfigure(i, minsize=234)
 
-        def label(row, col, text, span=1, color='#f3f8ff', size=10):
-            widget = tk.Label(self, text=text, bg=self['bg'], fg=color,
-                              font=('Segoe UI',size), anchor='w', justify='left')
-            widget.grid(row=row, column=col, columnspan=span, sticky='ew', pady=4)
+        def label(row, col, text, span=1, color=ui.TEXT, size=10):
+            table = 1 <= row <= 4
+            fill = {1: ui.PANEL, 2: ui.CARD, 3: ui.CARD, 4: ui.ACTIVE}.get(row, ui.BG)
+            widget = tk.Label(self, text=text, bg=fill, fg=color, padx=14 if table else 0,
+                              pady=7 if table else 0, font=(ui.STRONG if row in (1, 4) else ui.FACE, size),
+                              anchor='w', justify='left')
+            widget.grid(row=row, column=col, columnspan=span, sticky='ew', pady=0 if table else 4)
             return widget
 
-        self.title_line = label(0,0,'Compare two links',3,'#48e2bc',14)
-        self.headers = [label(1,col,header,color='#a3b6d2')
+        tk.Label(self, text='Link test', bg=ui.BG, fg=ui.TEXT, font=(ui.STRONG, 16)).grid(
+            row=0, column=0, sticky='w', pady=(0, 10))
+        self.title_line = tk.Label(self, bg=ui.BG, fg=ui.MUTED, wraplength=460, justify='right')
+        self.title_line.grid(row=0, column=1, columnspan=2, sticky='e', pady=(0, 10))
+        self.headers = [label(1,col,header,color=ui.MUTED)
                         for col, header in enumerate(('Adapter','Download Mbps','Upload Mbps'))]
-        self.cells = [[label(row,col,'—',color='#48e2bc' if row==4 else '#f3f8ff',size=11)
+        self.cells = [[label(row,col,'—',color=ui.DOWN if row==4 else ui.TEXT,size=11)
                        for col in range(3)] for row in (2,3,4)]
-        self.gain = label(5,0,'',3,'#6baeff')
+        self.gain = label(5,0,'',3,ui.UP)
         label(6,0,'Test')
         self.duration = ttk.Combobox(self, state='readonly', width=23, values=CLOUD)
         self.duration.current(0)
-        self.duration.grid(row=6,column=1,sticky='w')
+        self.duration.grid(row=6,column=1,sticky='ew',padx=(0, 12),pady=(6, 3))
         self.target = ttk.Combobox(self,state='readonly',width=18)
-        self.target.grid(row=6,column=2,sticky='w')
+        self.target.grid(row=6,column=2,sticky='ew',pady=(6, 3))
         self.sample_label = label(7,0,'Upload sample')
         self.size_box = ttk.Combobox(self, state='readonly', width=12,
                                      values=[f'{n} MB' for n in UPLOAD_MB])
         self.size_box.current(0)
-        self.size_box.grid(row=7,column=1,sticky='w')
+        self.size_box.grid(row=7,column=1,sticky='ew',padx=(0, 12),pady=3)
         self.limits = tk.Frame(self,bg=self['bg'])
         self.minutes = ttk.Spinbox(self.limits,from_=1,to=stability.MAX_MINUTES,width=6)
         self.budget = ttk.Spinbox(self.limits,from_=1,to=stability.MAX_MB,width=7)
@@ -56,23 +63,27 @@ class LinkReport(tk.Toplevel):
         self.budget.set('20')
         for box, unit in ((self.minutes,'min'),(self.budget,'MB total')):
             box.pack(side='left')
-            tk.Label(self.limits,text=unit,bg=self['bg'],fg='#f3f8ff').pack(side='left',padx=(4,16))
-        self.phase = label(8,0,'',3,'#ffce79')
-        self.phase.config(wraplength=530)
-        self.details = label(9,0,'',3,'#a3b6d2',9)
-        self.details.config(wraplength=530)
-        self.probes = label(10,0,'',3)
-        self.download = label(11,0,'',3)
+            tk.Label(self.limits,text=unit,bg=self['bg'],fg=ui.TEXT).pack(side='left',padx=(4,16))
+        self.phase = label(8,0,'',3,ui.GOLD)
+        self.phase.config(wraplength=675)
+        self.split = tk.Frame(self, height=6, width=1, bg=ui.UP)
+        self.split_fill = tk.Frame(self.split, bg=ui.DOWN)
+        self.split.grid(row=9, column=0, columnspan=3, sticky='ew')
+        self.split.grid_remove()
+        self.details = label(10,0,'',3,ui.MUTED,9)
+        self.details.config(wraplength=675)
+        self.probes = label(11,0,'',3)
+        self.download = label(12,0,'',3)
         for field in (self.probes,self.download):
-            field.config(wraplength=530)
-        self.choice = label(12,0,'',3,'#48e2bc')
-        self.choice.config(wraplength=530)
-        self.cost = label(13,0,'',3,'#a3b6d2',9)
+            field.config(wraplength=675)
+        self.choice = label(13,0,'',3,ui.DOWN)
+        self.choice.config(wraplength=675)
+        self.cost = label(14,0,'',3,ui.MUTED,9)
         self.size_box.bind('<<ComboboxSelected>>',self.update_cost)
         self.duration.bind('<<ComboboxSelected>>',self.reset_table)
         self.target.bind('<<ComboboxSelected>>',self.show_path)
-        self.action = ttk.Button(self,text='Start test',command=self.clicked)
-        self.action.grid(row=14,column=2,sticky='e',pady=(12,0))
+        self.action = ttk.Button(self,text='Start test',style='Primary.TButton',command=self.clicked)
+        self.action.grid(row=15,column=2,sticky='e',pady=(12,0))
         self.timeline = Timeline(self)
         self.charts = ttk.Button(self,text='View timeline',command=self.timeline.show)
         self.history_button = ttk.Button(self,text='Test history',command=show_history)
@@ -142,6 +153,7 @@ class LinkReport(tk.Toplevel):
         load = self.target.get()==LOAD and self.is_stability() and len(self.names)==2
         self.timeline.reset(self.names,load)
         self.last_stats = None
+        self.split.grid_remove()
         self.charts.grid_remove()
         self.history_button.grid_remove()
         titles = ('Link · ACKed Mbps','1 stream','4 streams') if direct else ('Adapter','Download Mbps','Upload Mbps')
@@ -152,8 +164,8 @@ class LinkReport(tk.Toplevel):
         if self.is_stability():
             self.target.config(values=('Periodic',LOAD) if len(self.names)==2 else ('Periodic',))
             self.target.current(int(load))
-            self.charts.grid(row=14,column=0,sticky='w',pady=(12,0))
-            self.history_button.grid(row=14,column=1,sticky='w',pady=(12,0))
+            self.charts.grid(row=15,column=0,sticky='w',pady=(12,0))
+            self.history_button.grid(row=15,column=1,sticky='w',pady=(12,0))
             self.charts.config(state='disabled')
             titles = ('Adapter','Mean ACK · Traffic','KCP retries / sends')
             self.sample_label.config(text='Duration / data limit')
@@ -163,7 +175,10 @@ class LinkReport(tk.Toplevel):
             self.sample_label.config(text='Upload sample')
             self.limits.grid_remove()
             self.size_box.grid()
-        for field, text in zip(self.headers,titles):field.config(text=text)
+        for i, (field, text) in enumerate(zip(self.headers, titles)):
+            color = ui.MUTED if direct else (ui.MUTED, ui.DOWN, ui.UP)[i]
+            field.config(text=text, fg=color)
+            self.cells[2][i].config(fg=ui.DOWN if direct or i != 2 else ui.UP)
         names = list(self.names) + ['']*(2-len(self.names)) + ['Total at relay' if direct and not self.is_matrix() else 'Combined']
         if self.is_stability():names[-1]='All links'
         for cells, name in zip(self.cells, names):
@@ -212,7 +227,8 @@ class LinkReport(tk.Toplevel):
 
     def state_running(self, active):
         self.running = active
-        self.action.config(text='Cancel test' if active else 'Start test')
+        self.action.config(text='Cancel test' if active else 'Start test',
+                           style='Danger.TButton' if active else 'Primary.TButton')
         for widget in (self.duration,self.target,self.size_box):
             widget.config(state='disabled' if active else 'readonly')
         for widget in (self.minutes,self.budget):
@@ -354,6 +370,10 @@ class LinkReport(tk.Toplevel):
             detail = f"Upload split   {split}    |    KCP retries {data['retries']}"
             if data['ack_ms'] is not None:detail += f"  ·  Mean ACK {data['ack_ms']:.0f} ms"
             self.details.config(text=detail)
+            if len(data['share']) == 2 and sum(data['share']) > 0:
+                self.split.grid()
+                fraction = data['share'][0] / sum(data['share'])
+                self.split_fill.place(x=0, y=0, relwidth=fraction, relheight=1)
         if 'rate' in data:
             i,j = data['row'],int(data['up'])
             rate = self.rates[i,j] = data['rate']

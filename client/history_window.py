@@ -3,6 +3,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
+import client_theme as ui
 from tkinter import filedialog, messagebox, ttk
 
 import adaptive_history as history
@@ -16,24 +17,24 @@ class HistoryWindow(tk.Toplevel):
         self.title('LinkFusion · Adaptive load history')
         self.transient(parent)
         self.minsize(720,460)
-        self.geometry(f'{min(1080,self.winfo_screenwidth()-70)}x{min(740,self.winfo_screenheight()-100)}')
+        self.geometry(f'{min(1140,self.winfo_screenwidth()-70)}x{min(740,self.winfo_screenheight()-100)}')
         self.columnconfigure(0,weight=1)
         self.rowconfigure(2,weight=1)
         self.rowconfigure(4,weight=3)
         self.entries = {}
         bar = tk.Frame(self,bg=BG)
         bar.grid(row=0,column=0,sticky='ew')
-        tk.Label(bar,bg=BG,fg='#48e2bc',font=('Segoe UI',14,'bold'),
-                 text='Adaptive load history').pack(side='left')
-        self.delete = ttk.Button(bar,text='Delete selected',command=self.remove)
+        tk.Label(bar,bg=BG,fg=ui.TEXT,font=(ui.STRONG,16),
+                 text='Test history').pack(side='left')
+        self.delete = ttk.Button(bar,text='Delete selected',style='Danger.TButton',command=self.remove)
         self.delete.pack(side='right')
-        self.export_button = ttk.Button(bar,text='Export JSON…',command=self.export_selected)
+        self.export_button = ttk.Button(bar,text='Export JSON…',style='Primary.TButton',command=self.export_selected)
         self.export_button.pack(side='right',padx=(0,8))
         self.open = ttk.Button(bar,text='View timeline',command=self.view)
         self.open.pack(side='right',padx=8)
         ttk.Button(bar,text='Recent two',command=self.reload).pack(side='right')
         self.hint = tk.Label(self,bg=BG,fg=MUTED,anchor='w')
-        self.hint.grid(row=1,column=0,sticky='ew',pady=6)
+        self.hint.grid(row=1,column=0,sticky='ew',pady=(6,14))
         self.listing = self.table(2,'extended')
         fields = [('Run',58),('Started',155),('Session',165),('Adapters',180),
                   ('Elapsed',76),('MB',70),('Mean Mbps',92),('Retries',76),('Status',145)]
@@ -45,10 +46,10 @@ class HistoryWindow(tk.Toplevel):
         self.listing.bind('<<TreeviewSelect>>',self.compare)
         self.listing.bind('<Double-1>',self.double_click)
         self.note = tk.Label(self,bg=BG,anchor='w',fg=MUTED,justify='left')
-        self.note.grid(row=3,column=0,sticky='ew',pady=6)
+        self.note.grid(row=3,column=0,sticky='ew',pady=12)
         self.details = self.table(4,'none')
         self.details.configure(show='headings')
-        self.details.tag_configure('key',foreground='#48e2bc',background=GRID)
+        self.details.tag_configure('key',foreground=ui.DOWN,background=GRID)
         self.reload()
 
     def table(self,row,selectmode):
@@ -59,7 +60,7 @@ class HistoryWindow(tk.Toplevel):
         tree = ttk.Treeview(frame,selectmode=selectmode,height=4)
         v = ttk.Scrollbar(frame,orient='vertical',command=tree.yview)
         h = ttk.Scrollbar(frame,orient='horizontal',command=tree.xview)
-        tree.configure(yscrollcommand=v.set,xscrollcommand=h.set)
+        tree.configure(yscrollcommand=ui.scroll_set(v),xscrollcommand=ui.scroll_set(h))
         tree.grid(row=0,column=0,sticky='nsew')
         v.grid(row=0,column=1,sticky='ns')
         h.grid(row=1,column=0,sticky='ew')
@@ -165,7 +166,7 @@ class HistoryWindow(tk.Toplevel):
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,IndexError) as error:
             messagebox.showerror('Cannot export tests',str(error),parent=self)
             return
-        self.hint.config(fg='#48e2bc',text=f'Exported {len(keys)} selected tests with timelines and decisions to {Path(path).name}')
+        self.hint.config(fg=ui.DOWN,text=f'Exported {len(keys)} selected tests with timelines and decisions to {Path(path).name}')
 
     def remove(self):
         keys = self.selected()

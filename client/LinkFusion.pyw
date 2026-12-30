@@ -1,5 +1,7 @@
 ﻿import os
 import network_tasks as net
+import client_theme as ui
+from dashboard import Workspace,metrics,TrafficGraph,link_table
 from hotspot import Sharing
 import sqlite3
 from datetime import datetime
@@ -20,64 +22,40 @@ root=tk.Tk()
 root.iconbitmap(default=str(assets/'LinkFusion.ico'))
 brand=tk.PhotoImage(file=str(assets/'LinkFusion.png'))
 root.title('LinkFusion | Live')
-bg='#0b1322';card='#142239';muted='#a3b6d2';white='#f3f8ff';mint='#48e2bc';sky='#6baeff'
-root.configure(bg=bg)
-root.option_add('*Font','{Segoe UI} 10')
-panel=tk.Frame(root,bg=bg,padx=22,pady=12);panel.pack(fill='both',expand=True)
+bg,card,muted,white,mint,sky=ui.BG,ui.CARD,ui.MUTED,ui.TEXT,ui.DOWN,ui.UP
+style=ui.install(root)
 def label(parent,text,color=white,size=10,bold=False):
- return tk.Label(parent,text=text,fg=color,bg=parent['bg'],font=('Segoe UI',size,'bold' if bold else 'normal'),anchor='w')
-head=tk.Frame(panel,bg=bg);head.pack(fill='x')
-tk.Label(head,image=brand,bg=bg).pack(side='left',padx=(0,8))
-label(head,'LinkFusion',white,16,True).pack(side='left')
-badge=label(head,'OFFLINE',muted,9,True);badge.pack(side='right')
-grid=tk.Frame(panel,bg=card,padx=12,pady=5);grid.pack(fill='x',pady=(8,0))
-values=[];combined_fields=[]
-for i,(txt,color) in enumerate([('LIVE DOWNLOAD   Mbps',mint),('LIVE UPLOAD   Mbps',sky),('LOWEST PING   ms',white)]):
- grid.columnconfigure(i,weight=1,uniform='stats')
- label(grid,txt,color,9,True).grid(row=0,column=i,sticky='w')
- v=label(grid,'—',color,22,True);v.grid(row=1,column=i,sticky='w');values.append(v)
- if i<2:
-  field=label(grid,'Last combined test   —',muted,9)
-  field.grid(row=2,column=i,sticky='w');combined_fields.append(field)
+ return tk.Label(parent,text=text,fg=color,bg=parent['bg'],font=(ui.STRONG if bold else ui.FACE,size),anchor='w')
+head=tk.Frame(root,bg=bg,padx=20);head.pack(fill='x')
+tk.Label(head,image=brand,bg=bg).pack(side='left',padx=(0,8),pady=8)
+label(head,'LinkFusion',white,16,True).pack(side='left',padx=(0,24))
+ui.navigation(head,'\ue9d2','Overview',selected=True)
+ui.navigation(head,'\uec4a','Tests',lambda:show_comparison())
+ui.navigation(head,'\ue81c','History',lambda:show_history())
+sharing_slot=tk.Frame(head,bg=bg);sharing_slot.pack(side='left',fill='y')
+manage=ui.navigation(head,'\ue9e9','Profiles',menu=True)
+badge=label(head,'●   Offline',muted,10,True)
+badge.configure(bg=ui.PANEL,padx=12,pady=5)
+badge.pack(side='right')
+tk.Frame(root,bg=ui.EDGE,height=1).pack(fill='x')
+workspace=Workspace(root)
+panel=workspace.panel
+bar=tk.Frame(panel,bg=bg);bar.pack(fill='x',pady=(2,10))
+values,combined_fields,ping_note=metrics(panel)
 def show_combined(data):
  for field,rate in zip(combined_fields,data.get('combined',(None,None))):
   field.config(text='Last combined test   '+('—' if rate is None else f'{rate:.2f} Mbps'))
-graph=tk.Canvas(panel,height=94,width=640,bg=card,highlightthickness=0)
-graph.pack(fill='x')
 history=collections.deque(maxlen=60)
-def draw(*args):
- graph.delete('all');width=graph.winfo_width()-26
- peak=max([1]+[x for pair in history for x in pair])
- for y in (4,35,66):graph.create_line(13,y,width+13,y,fill='#293b54')
- for i,color in enumerate((mint,sky)):
-  points=[(width+13-(len(history)-1-k)*width/59,66-61*pair[i]/peak) for k,pair in enumerate(history)]
-  if len(points)>1:graph.create_line(points,width=2,fill=color)
- graph.create_text(13,80,text='60 seconds',fill=muted,anchor='w')
- graph.create_text(width+13,80,text='Peak  %.2f Mbps'%peak,fill=muted,anchor='e')
-graph.bind('<Configure>',draw)
-linksbar=tk.Frame(panel,bg=bg);linksbar.pack(fill='x',pady=(7,4))
-label(linksbar,'NETWORK LINKS',muted,9,True).pack(side='left')
-info=label(linksbar,'Scanning…',muted,9);info.pack(side='right')
-style=ttk.Style();style.theme_use('clam')
-style.configure('Treeview',background=card,foreground=white,fieldbackground=card,rowheight=30,borderwidth=0)
-style.configure('Treeview.Heading',background='#20304a',foreground=muted,borderwidth=0)
-style.map('Treeview',background=[('selected','#234568')],foreground=[('selected',white)])
-def checkbox(on):
- image=tk.PhotoImage(width=18,height=18)
- image.put(mint if on else muted,to=(1,1,17,17))
- image.put(mint if on else card,to=(3,3,15,15))
- if on:
-  for x,y in enumerate([8,9,10,11,10,9,8,7,6,5],4):
-   image.put(bg,to=(x,y,x+2,y+2))
- return image
-checks=[checkbox(False),checkbox(True)]
-tree=ttk.Treeview(panel,columns=('link','addr','state','dlstate','ulstate','dsample','sample','down','up','ping'),show='tree headings',selectmode='none',height=3)
-tree.column('#0',width=48,minwidth=46,stretch=False)
-tree.heading('#0',text='Use')
-style.layout('Treeview.Item',[('Treeitem.padding',{'sticky':'nswe','children':[('Treeitem.image',{'side':'left','sticky':'ns'})]})])
-for col,title,width in zip(tree['columns'],['Adapter','IPv4','Tunnel','Download','Upload','Down test','Up test','↓ Mbps','↑ Mbps','Ping (ms)'],[112,118,86,88,80,82,78,74,74,82]):
- tree.heading(col,text=title);tree.column(col,width=width,anchor='center',minwidth=65)
-tree.pack(fill='both',expand=True)
+graph=TrafficGraph(panel,history)
+graph.pack(fill='x')
+draw=graph.draw
+linksbar=tk.Frame(panel,bg=bg);linksbar.pack(fill='x',pady=9)
+label(linksbar,'Network links',white,13,True).pack(side='left')
+info=label(linksbar,'Scanning…',muted,9);info.pack(side='left',padx=12)
+checks=root.check_icons[:2]
+tree=workspace.tree=link_table(panel)
+testpanel=tk.Frame(panel,bg=card,padx=12,pady=5)
+testpanel.pack(fill='x',pady=(1,10))
 def sync_links(*_):
  picked=set(tree.selection())
  running=set(active) if ready else set()
@@ -90,6 +68,7 @@ def sync_links(*_):
  note=f'{len(picked)} of {len(tree.get_children())} selected'
  if not picked:note+='  ·  Select a link to connect'
  elif ready and picked!=running:note+='  ·  Click Apply to switch links'
+ tree.redraw()
  info.config(text=note,fg=sky if ready and picked!=running else muted)
  update_cost()
  connect_btn.config(state='normal' if picked and mode.get() in supported else 'disabled')
@@ -100,24 +79,30 @@ def toggle(e):
   return 'break'
 tree.bind('<Button-1>',toggle)
 tree.bind('<space>',toggle)
-tree.bind('<<TreeviewSelect>>',sync_links)
+tree.bind('<<TreeviewSelect>>',sync_links,add='+')
 auto_select=tk.BooleanVar(value=True)
 adaptive=tk.BooleanVar(value=True)
 relay_session=tk.BooleanVar(value=False)
-selection_bar=tk.Frame(panel,bg=bg)
-selection_bar.pack(fill='x',pady=4)
+def settings_row(title):
+ line=tk.Frame(panel,bg=card,padx=12,pady=5)
+ line.pack(fill='x',pady=(1,0))
+ title_label=label(line,title,muted,10,True)
+ title_label.config(width=12)
+ title_label.pack(side='left')
+ return line
+selection_bar=settings_row('Selection')
 mode=tk.StringVar(value='UDP');whole=tk.BooleanVar(value=False);protect=tk.BooleanVar(value=False)
-bar=tk.Frame(panel,bg=bg);bar.pack(fill='x',pady=4)
 def option(parent,text,var,kind=None):
- args=dict(text=text,variable=var,bg=bg,fg=white,activebackground=bg,activeforeground=mint,selectcolor=card,highlightthickness=0)
- return tk.Radiobutton(parent,value=kind,**args) if kind else tk.Checkbutton(parent,**args)
+ if kind:return ttk.Radiobutton(parent,text=text,value=kind,variable=var,style='Protocol.TRadiobutton',cursor='hand2')
+ return ttk.Checkbutton(parent,text=text,variable=var,cursor='hand2')
 auto_box=option(selection_bar,'Auto-select on connect',auto_select)
 auto_box.pack(side='left')
 adaptive_box=option(selection_bar,'Adaptive links',adaptive)
 adaptive_box.pack(side='left',padx=6)
 relay_box=option(selection_bar,'Relay test session',relay_session)
 cost_label=label(selection_bar,'',muted,9)
-cost_label.pack(side='left',padx=8)
+cost_label.config(anchor='e',justify='right',wraplength=310)
+cost_label.pack(side='right')
 def update_cost(*_):
  count=len(tree.selection())
  target=backend
@@ -129,7 +114,7 @@ def update_cost(*_):
  direct=can_test and relay_session.get()
  auto_box.config(state='normal' if eligible and not direct else 'disabled')
  adaptive_box.config(state='normal' if eligible else 'disabled')
- if not relay.get():text='Profiles → Import config or New config'
+ if not relay.get():text='Profiles → Import text or New config'
  elif not supported:text='Edit config to add client keys'
  elif direct:
   text='Connect / Apply, then Link Test · Auto-select skipped'
@@ -209,14 +194,17 @@ def export_profile(kind='plain'):
                       'template':'Template exported without credentials.'}[kind])
  except InterruptedError:return
  except (OSError,ValueError) as error:messagebox.showerror('Cannot export config',str(error),parent=root)
-radios={k:option(bar,k,mode,k) for k in ('MPTCP','UDP','SSH')}
-for radio in radios.values():radio.pack(side='left',padx=(0,12))
-label(bar,'Config',muted,9).pack(side='left',padx=5)
-picker=ttk.Combobox(bar,textvariable=relay,values=profiles.names(),state='readonly',width=16)
+label(bar,'Profile',muted).pack(side='left',padx=(0,10))
+picker=ttk.Combobox(bar,textvariable=relay,values=profiles.names(),state='readonly',width=18)
 picker.pack(side='left')
 picker.bind('<<ComboboxSelected>>',remember_profile)
-manage=ttk.Menubutton(bar,text='Profiles')
-manage.pack(side='left',padx=6)
+quick_import=ttk.Button(bar,text='Import config…',style='Primary.TButton',command=import_profile)
+protocol_title=label(bar,'Protocol',muted)
+protocol_title.pack(side='left',padx=(24,10))
+protocols=tk.Frame(bar,bg=ui.FIELD,padx=3,pady=3)
+protocols.pack(side='left')
+radios={k:option(protocols,k,mode,k) for k in ('UDP','MPTCP','SSH')}
+for radio in radios.values():radio.pack(side='left',padx=1)
 profile_menu=tk.Menu(manage,tearoff=False)
 manage.configure(menu=profile_menu)
 profile_menu.add_command(label='New config…',command=open_editor)
@@ -233,16 +221,16 @@ profile_menu.add_command(label='Export encrypted config…',command=lambda:expor
 profile_menu.add_command(label='Export template without keys…',command=lambda:export_profile('template'))
 full_tunnel=tk.BooleanVar(value=False)
 kill_switch=tk.BooleanVar(value=False)
-routing=option(bar,'Route Windows traffic',whole)
-routing.pack(side='right')
-route_bar=tk.Frame(panel,bg=bg)
-route_bar.pack(fill='x')
+route_bar=settings_row('Routing')
+routing=option(route_bar,'Route Windows traffic',whole)
+routing.pack(side='left',padx=(0,10))
 full_box=option(route_bar,'Full Tunnel',full_tunnel)
 full_box.pack(side='left')
 kill_box=option(route_bar,'Kill Switch',kill_switch)
 kill_box.pack(side='left',padx=8)
 route_note=label(route_bar,'',muted,9)
-route_note.pack(fill='x')
+route_note.config(anchor='e',justify='right',wraplength=415)
+route_note.pack(side='right')
 def relay_changed(*_):
  global backend,launcher,supported,speed_note,activated
  try:data=profiles.load(relay.get()) if relay.get() else {}
@@ -264,6 +252,8 @@ def relay_changed(*_):
  relay_session.set(False)
  preferred='MPTCP' if '--wsl' in sys.argv and backend!='Relay' else 'UDP'
  mode.set(preferred if preferred in supported else supported[0] if supported else '')
+ if relay.get():quick_import.pack_forget()
+ else:quick_import.pack(side='left',before=protocol_title,padx=(8,0))
  if not data:status.config(text='Choose a config or open Profiles to import or create one.')
  elif not supported:status.config(text='Template only. Open Profiles → Edit config to add credentials.')
  elif not proc:status.config(text='Select your links')
@@ -277,6 +267,7 @@ for i in (0,1):mode_area.columnconfigure(i,weight=1,uniform='profiles')
 def refresh_modes(*_):
  update_cost()
  enabled=mode.get()=='MPTCP'
+ graph.configure(height=84 if enabled else 134)
  if mode.get() not in ('UDP','MPTCP') and whole.get():whole.set(False)
  routing.config(state='normal' if mode.get() in ('UDP','MPTCP') else 'disabled')
  if not whole.get() and full_tunnel.get():full_tunnel.set(False)
@@ -288,11 +279,11 @@ def refresh_modes(*_):
   note='IPv4 TCP ports 80 and 443 via relay. Other traffic and DNS stay direct.' if mode.get()=='UDP' else 'IPv4 TCP via relay. UDP, IPv6 and DNS stay direct.'
  if full_tunnel.get():note='TCP + UDP + DNS · IPv4 + IPv6 · Internet via relay, LAN stays local.'
  if kill_switch.get():note='Blocks direct Internet on failure. Disconnect or run LinkFusion-Recover.cmd to restore.'
- route_note.config(text=note,fg='#ffce79' if kill_switch.get() else muted)
+ route_note.config(text=note,fg=ui.GOLD if kill_switch.get() else muted)
  running=proc is not None and proc.stdin is not None
  for key,(frame,title,tag,desc,detail) in choices.items():
   chosen=enabled and protect.get()==key
-  color='#ffce79' if key else mint
+  color=ui.GOLD if key else mint
   fill=('#30291f' if key else '#10342f') if chosen else card
   state='SELECTED' if not running else ('ACTIVE' if confirmed_mode==key else 'PENDING')
   frame.configure(bg=fill,highlightbackground=color if chosen else '#30415a')
@@ -302,7 +293,7 @@ def refresh_modes(*_):
   tag.configure(text=('✓  ' if state!='PENDING' else '')+state if chosen else '',fg=color)
   detail.configure(fg=color if chosen else muted)
  if not enabled:mode_area.pack_forget()
- elif not mode_area.winfo_manager():mode_area.pack(fill='x',pady=(5,0),before=status)
+ elif not mode_area.winfo_manager():mode_area.pack(fill='x',pady=(5,0),before=footer)
 def choose(key):
  if mode.get()!='MPTCP' or protect.get()==key:return
  if test_run:end_test('Canceled on mode change',cancel=True)
@@ -316,7 +307,7 @@ def choose(key):
  else:status.config(text='Press Connect / Apply to start with this mode.')
  refresh_modes()
 for key,title,desc,detail in [(False,'Speed','Combine links for faster downloads','No speed cap  ·  Standard data use'),(True,'Stability','Send a copy over every link','4 Mbps cap  ·  ~2× data on two links')]:
- frame=tk.Frame(mode_area,bg=card,padx=12,pady=7,highlightthickness=2,highlightcolor=sky,takefocus=1,cursor='hand2')
+ frame=tk.Frame(mode_area,bg=card,padx=12,pady=4,highlightthickness=1,highlightcolor=sky,takefocus=1,cursor='hand2')
  frame.grid(row=0,column=int(key),sticky='nsew',padx=(5,0) if key else (0,5))
  frame.columnconfigure(0,weight=1)
  heading=label(frame,title,white,13,True);heading.grid(row=0,column=0,sticky='w')
@@ -326,8 +317,26 @@ for key,title,desc,detail in [(False,'Speed','Combine links for faster downloads
  choices[key]=(frame,heading,tag,sub,foot)
  for widget in choices[key]:widget.bind('<Button-1>',lambda e,k=key:choose(k))
  for event in ('<space>','<Return>'):frame.bind(event,lambda e,k=key:choose(k))
-status=label(panel,'Select your links',muted,9);status.pack(fill='x',pady=7)
-row=tk.Frame(panel,bg=bg);row.pack(fill='x')
+footer=tk.Frame(panel,bg=bg)
+footer.pack(fill='x',pady=(7,0))
+session=label(footer,'',mint,9)
+session.config(wraplength=355,justify='left')
+session.pack(side='left')
+status=label(footer,'Select your links',muted,9)
+status.config(wraplength=495,justify='right')
+status.pack(side='right')
+def show_session(caption=''):
+ if caption:
+  badge.config(text='●   Connected',fg=mint,bg=ui.ACTIVE)
+  session.config(text=caption)
+  route_badge.config(text='Full Tunnel' if getattr(proc,'full',False) else
+                          'Windows' if getattr(proc,'routed',False) else 'Proxy')
+ else:
+  badge.config(text='●   Offline',fg=muted,bg=ui.PANEL)
+  session.config(text='')
+  route_badge.config(text='')
+ connect_btn.config(text='Apply' if caption else 'Connect')
+
 proc=None;events=queue.Queue();active=[];last={}
 report_window=None
 history_window=None
@@ -429,11 +438,12 @@ def reset():
  testnote.config(text=speed_note)
  confirmed_mode=None;refresh_modes()
  history.clear();draw()
+ ping_note.config(text='Across active links')
  show_combined({})
  for val in values:val.config(text='—')
  for i in tree.get_children():
   for col in ('dlstate','ulstate','dsample','sample','down','up','ping'):tree.set(i,col,'—')
- badge.config(text='OFFLINE',fg=muted)
+ show_session()
  sync_links()
 def check_cleanup(p):
  # The child normally removes keys at handshake. Also clean up after a forced stop.
@@ -696,7 +706,7 @@ def tick():
     root.after(3500,lambda: speed_test() if ready and not test_run else None)
    elif p.auto_select:speed_test(auto=True)
    else:sync_adaptive()
-   badge.config(text=name,fg=mint);status.config(text='Connected    ·    127.0.0.1:18765    ·    Live rates updated every second')
+   show_session(name);status.config(text='Connected    ·    127.0.0.1:18765    ·    Live rates updated every second')
    continue
   try:
    if line.startswith(b'{'):d=json.loads(line)
@@ -705,7 +715,8 @@ def tick():
    if d.get('protected') is not None:
     confirmed=d['protected']
     if confirmed_mode!=confirmed:confirmed_mode=confirmed;refresh_modes()
-    badge.config(text='MPTCP  /  '+('Stability' if confirmed else 'Speed')+'  /  '+name.split('/')[-1].strip())
+    show_session(name.replace('  /  Speed' if confirmed else '  /  Stability',
+                              '  /  Stability' if confirmed else '  /  Speed',1))
     if confirmed==protect.get():
      status.config(text='Stability on   ·   Extra data usage on every link   ·   4 Mbps cap' if confirmed else 'Speed mode   ·   127.0.0.1:18765    ·    Updated every second')
    valid=[x for x in d['ping'] if x is not None]
@@ -732,6 +743,9 @@ def tick():
    vals=[f'{x:.2f}' for x in d['total']]+[str(min(valid)) if valid else '—']
    if not line.startswith(b'{'):vals[1]='—'
    for w,v in zip(values,vals):w.config(text=v)
+   fastest=d['ping'].index(min(valid)) if valid else None
+   ping_note.config(text=p.adapters[fastest] if fastest is not None and fastest<len(getattr(p,'adapters',())) else 'Across active links')
+   tree.redraw()
    history.append(d['total']);draw()
   except (ValueError,KeyError,IndexError):continue
  if proc and proc.poll()!=None:
@@ -740,30 +754,33 @@ def tick():
   check_cleanup(proc)
   proc=None;reset();status.config(text=reason)
  root.after(250,tick)
-def button(parent,txt,fn,col):
- widget=tk.Button(parent,text=txt,command=fn,bg=col,fg=bg if col in (mint,sky) else white,relief='flat',bd=0,padx=15,pady=7,cursor='hand2',disabledforeground=muted)
- widget.pack(side='left',padx=(0,8))
- return widget
-connect_btn=button(row,'Connect / Apply',start,mint)
-connect_btn.config(state='disabled')
-button(row,'Disconnect',stop,card)
-refresh=button(row,'Refresh',scan,card)
-testbutton=button(row,'Speed Test',speed_test,sky)
-button(row,'Link Test',show_comparison,mint)
-button(row,'Test history',show_history,card)
+disconnect_btn=ttk.Button(bar,text='Disconnect',command=stop,style='Danger.TButton',cursor='hand2')
+disconnect_btn.pack(side='right')
+connect_btn=ttk.Button(bar,text='Connect',command=start,state='disabled',style='Primary.TButton',cursor='hand2')
+connect_btn.pack(side='right',padx=8)
+route_badge=label(bar,'',mint,10,True)
+route_badge.pack(side='right',padx=6)
+refresh=ttk.Button(linksbar,text='Refresh',command=scan,style='Compact.TButton',cursor='hand2')
+refresh.pack(side='left')
+ttk.Button(linksbar,text='Link Test',command=show_comparison,style='Compact.TButton',cursor='hand2').pack(side='right')
+testbutton=ttk.Button(linksbar,text='Speed Test',command=speed_test,style='Compact.TButton',cursor='hand2')
+testbutton.pack(side='right',padx=8)
 def share_connection():
  if ready and getattr(proc,'full',False) and proc.poll() is None:return proc
-sharing=Sharing(root,row,share_connection)
-testpanel=tk.Frame(panel,bg=card,padx=10,pady=6)
-testpanel.pack(fill='x',pady=(8,0))
+sharing=Sharing(root,sharing_slot,share_connection)
 result_fields=[]
 for title,color in [('↓',mint),('↑',sky)]:
  label(testpanel,title,color,11,True).pack(side='left')
- field=label(testpanel,'—',color,10,True);field.config(width=13)
+ field=label(testpanel,'—',color,10,True);field.config(width=11)
  field.pack(side='left',padx=(3,5));result_fields.append(field)
 speed_note=''
 testnote=label(testpanel,speed_note,muted,9)
-testnote.pack(side='right')
+testnote.config(wraplength=560,justify='left')
+testnote.pack(side='left',padx=5)
+peak=label(testpanel,'',muted,9)
+peak.config(textvariable=graph.peak)
+peak.pack(side='right')
+root.minsize(940,535)
 poll_jobs()
 adaptive.trace_add('write',sync_adaptive)
 mode.trace_add('write',refresh_modes)
