@@ -1,0 +1,19 @@
+[Unit]
+Description=LinkFusion MPTCP
+After=network.target
+[Service]
+EnvironmentFile=/etc/linkfusion-mpt-link/service.env
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/lib/linkfusion-mpt-link.py
+Nice=10
+CPUQuota=65%
+MemoryMax=230M
+TasksMax=320
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+Restart=on-failure
+RestartSec=8
+[Install]
+WantedBy=multi-user.target

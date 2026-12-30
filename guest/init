@@ -1,0 +1,29 @@
+#!/bin/sh
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+/bin/busybox --install -s
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+for x in failover net_failover virtio_net inet_diag tcp_diag mptcp_diag;do busybox insmod /$x.ko;done
+ip link set lo up
+echo 0 >/proc/sys/net/ipv4/conf/all/rp_filter
+N=$(sed -n "s/.*lfcount=\([0-9]*\).*/\1/p" /proc/cmdline)
+for j in $(seq 1 $N);do
+ dev=eth$((j-1))
+ ip link set $dev mtu 1250 up
+ ip addr add 10.77.$j.2/32 dev $dev
+ ip neigh replace 10.77.0.1 lladdr 02:00:00:00:00:01 nud permanent dev $dev
+ ip route add 10.77.0.1 dev $dev src 10.77.$j.2 table $j
+ ip rule add from 10.77.$j.2 table $j
+ echo 0 >/proc/sys/net/ipv4/conf/$dev/rp_filter
+done
+ip route add 10.77.0.1 dev eth0 src 10.77.1.2
+ip mptcp limits set subflows $N
+for j in $(seq 2 $N);do ip mptcp endpoint add 10.77.$j.2 dev eth$((j-1)) subflow;done
+ip link set eth$N up
+ip addr add 10.0.2.15/24 dev eth$N
+ip route add default via 10.0.2.2
+ip mptcp endpoint show
+ip -br addr
+python3 -u /guest.py
+busybox poweroff -f

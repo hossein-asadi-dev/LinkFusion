@@ -1,0 +1,10 @@
+{
+  "name": "home",
+  "server": "192.0.2.1",
+  "launcher": "restricted",
+  "user": "linkfusion",
+  "ssh_port": 22,
+  "udp_port": 42002,
+  "mptcp_port": 42001,
+  "speed_test": "Cloudflare"
+}

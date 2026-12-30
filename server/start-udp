@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+case "$1" in [1-8]) ;; *) exit 2 ;; esac
+case "${2-}" in ''|--relay-test) ;; *) exit 2 ;; esac
+exec systemd-run --quiet --collect --wait --pipe --unit=linkfusion-udp --uid=linkfusion -p Nice=12 -p MemoryMax=160M -p CPUQuota=50% -p NoNewPrivileges=yes --setenv=LINKFUSION_ALLOW_TEST=1 --setenv=LINKFUSION_UDP_PORT=42002 --setenv=LINKFUSION_BENCH="$(cat /etc/linkfusion-mpt-link/benchmark)" /opt/linkfusion/venv/bin/python -u /opt/linkfusion/udp.py "$@"

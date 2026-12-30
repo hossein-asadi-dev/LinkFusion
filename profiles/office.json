@@ -1,0 +1,7 @@
+{
+  "name": "office",
+  "server": "192.0.2.10",
+  "ssh_port": 22,
+  "udp_port": 42002,
+  "mptcp_port": 42001
+}
