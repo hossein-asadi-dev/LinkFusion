@@ -70,6 +70,7 @@ class Routing:
         self.stopped = threading.Event()
         self.channel = None
         self.lock = threading.Lock()
+        self.sharing = None
 
     def close(self, manual=False):
         self.stopped.set()
@@ -79,7 +80,7 @@ class Routing:
                     if self.guard and manual:
                         self.channel.sendall(b'D')
                     self.channel.shutdown(socket.SHUT_WR)
-                    self.channel.settimeout(14 if self.guard else 4)
+                    self.channel.settimeout((14 if self.guard else 4) + (13 if self.sharing else 0))
                     self.channel.recv(1)  # EOF after the helper has stopped sing-box.
                 except OSError:
                     pass
@@ -158,14 +159,51 @@ class Routing:
             channel.close()
             raise
 
+    def share_command(self, command, read):
+        # Only the app's private stdin control pipe carries the secret.
+        data = b''
+        if command == b'H':
+            while len(data) < 32:
+                chunk = read(32-len(data))
+                if not chunk:
+                    return
+                data += chunk
+            if any(ch not in b'0123456789abcdef' for ch in data):
+                return
+        elif command != b'J':
+            return
+        with self.lock:
+            if not self.full or self.stopped.is_set() or self.channel is None:
+                return
+            try:
+                self.exchange(command+data)
+            except OSError:
+                # The monitor owns transport failure handling.
+                self.channel.close()
+
+    def exchange(self, request):
+        self.channel.sendall(request)
+        code = self.channel.recv(1)
+        if not code:
+            raise ConnectionError('Routing helper stopped during sharing')
+        if self.sharing != code or request != b'S':
+            self.sharing = code
+            print('hotspot '+code.decode('ascii'), flush=True)
+
     def monitor(self, failed):
         errors = 0
         try:
             while not self.stopped.wait(3):
-                channel = self.channel
-                if channel is None or select.select([channel], [], [], 0)[0]:
-                    raise ConnectionError('Windows routing helper stopped')
-                channel.sendall(b'.')
+                with self.lock:
+                    if self.stopped.is_set():
+                        return
+                    channel = self.channel
+                    if channel is None or select.select([channel], [], [], 0)[0]:
+                        raise ConnectionError('Windows routing helper stopped')
+                    if self.sharing and (self.sharing in (b'W', b'Q') or self.sharing.isdigit()):
+                        self.exchange(b'S')
+                    else:
+                        channel.sendall(b'.')
                 errors = 0 if reachable(False, self.full) else errors+1
                 if errors >= 2:
                     raise ConnectionError('Tunnel unreachable. Windows routing stopped.')

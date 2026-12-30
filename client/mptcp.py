@@ -104,6 +104,9 @@ def start():
    global protect,revision,confirmed
    while True:
     cmd=sys.stdin.buffer.read(1)
+    if cmd in (b'H',b'J'):
+     if route:route.share_command(cmd,sys.stdin.buffer.read)
+     continue
     if cmd in (b'Y',b'N'):
      selector.set_adaptive(cmd==b'Y')
      continue

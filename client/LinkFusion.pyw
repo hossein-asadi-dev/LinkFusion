@@ -1,5 +1,6 @@
 ﻿import os
 import network_tasks as net
+from hotspot import Sharing
 import sqlite3
 from datetime import datetime
 import adaptive_history
@@ -422,6 +423,7 @@ def finish_comparison(reason,data=None):
 def reset():
  global confirmed_mode,ready
  ready=False
+ sharing.update('O')
  finish_comparison('Tunnel disconnected during test. Results are partial.')
  if test_run:end_test("Canceled",cancel=True)
  testnote.config(text=speed_note)
@@ -466,7 +468,7 @@ def stop(manual=True):
     except OSError:pass
    try:proc.stdin.close()
    except OSError:pass
-   try:proc.wait(timeout=28 if guarded else 7)
+   try:proc.wait(timeout=(28 if guarded else 7)+(14 if getattr(proc,'full',False) else 0))
    except sp.TimeoutExpired:proc.kill();proc.wait()
   else:proc.kill();proc.wait()
  check_cleanup(proc)
@@ -633,6 +635,7 @@ def start():
  proc.direct=direct
  proc.transport=mode.get()
  proc.routed=tun
+ proc.full='--full' in args
  proc.guarded='--kill-switch' in args
  proc.auto_select=auto_select.get() and not direct and not dup and len(links)>1 and proc.stdin is not None
  proc.adapters=[tree.set(ip,'link') for ip in links]
@@ -650,6 +653,9 @@ def tick():
  while not events.empty():
   p,name,line=events.get()
   if p is not proc:continue
+  if line.startswith(b'hotspot '):
+   sharing.update(line[8:].strip().decode('ascii',errors='replace'))
+   continue
   if line.startswith(b'comparison '):
    data=json.loads(line[11:])
    if report_window and report_window.running:
@@ -680,7 +686,7 @@ def tick():
    p.failure=line[7:].decode(errors='replace').strip()
    continue
   if line.startswith(b'ready'):
-   ready=True;sync_links()
+   ready=True;sync_links();sharing.render()
    if '--speed-test' in sys.argv:
     sys.argv.remove('--speed-test')
     root.after(3500,lambda: speed_test() if ready and not test_run else None)
@@ -741,6 +747,9 @@ refresh=button(row,'Refresh',scan,card)
 testbutton=button(row,'Speed Test',speed_test,sky)
 button(row,'Link Test',show_comparison,mint)
 button(row,'Test history',show_history,card)
+def share_connection():
+ if ready and getattr(proc,'full',False) and proc.poll() is None:return proc
+sharing=Sharing(root,row,share_connection)
 testpanel=tk.Frame(panel,bg=card,padx=10,pady=6)
 testpanel.pack(fill='x',pady=(8,0))
 result_fields=[]

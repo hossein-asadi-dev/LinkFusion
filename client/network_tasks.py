@@ -8,7 +8,8 @@ import ipaddress
 SCAN = r"""
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
- if ($nic.OperationalStatus -ne 'Up' -or $nic.Name -eq 'LinkFusion-TUN') {continue}
+ if ($nic.OperationalStatus -ne 'Up' -or $nic.Name -eq 'LinkFusion-TUN' -or
+     $nic.Description -like 'Microsoft Wi-Fi Direct Virtual Adapter*') {continue}
  $props=$nic.GetIPProperties()
  if (!($props.GatewayAddresses | Where-Object {$_.Address.AddressFamily -eq 'InterNetwork'})) {continue}
  foreach ($addr in $props.UnicastAddresses) {

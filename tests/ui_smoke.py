@@ -24,8 +24,43 @@ assert choices[False][2]['text'].endswith('SELECTED')
 class Test:
  stdin=io.BytesIO()
  def poll(self):return None
+sharing.open()
+assert sharing.action['state']=='disabled'
 proc=Test()
 ready=True
+sharing.render()
+assert sharing.action['state']=='disabled'
+proc.full=True
+sharing.render()
+assert sharing.action['state']=='normal'
+sharing.action.invoke()
+key=sharing.key
+assert len(key)==32 and proc.stdin.getvalue()==b'H'+key.encode()
+assert not sharing.password.get()
+events.put((proc,'UDP / Windows',b'hotspot 2\n'))
+tick()
+assert sharing.name.get()=='LinkFusion-'+key[:8]
+assert sharing.password.get()==key[8:] and sharing.secret['show']=='*'
+assert '2 connected' in sharing.badge['text']
+sharing.toggle()
+assert sharing.secret['show']==''
+sharing.hide()
+sharing.open()
+assert sharing.secret['show']=='*'
+sharing.action.invoke()
+assert proc.stdin.getvalue().endswith(b'J') and sharing.key is None
+sharing.update('1')
+assert sharing.state=='Q' and not sharing.password.get()
+sharing.update('O')
+assert sharing.action['text']=='Start sharing'
+sharing.action.invoke()
+assert sharing.key!=key
+sharing.update('B')
+assert sharing.key is None and not sharing.password.get()
+sharing.update('O')
+sharing.hide()
+proc.full=False
+proc.stdin=io.BytesIO()
 for k in (True,False):
  choose(k)
  assert choices[k][2]['text']=='PENDING'

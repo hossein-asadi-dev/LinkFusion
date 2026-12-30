@@ -11,6 +11,7 @@ import socket
 import subprocess as sp
 import sys
 import time
+import threading
 
 HASH = 'A6537F3611A5B3859569D4669CC25668D6989D90B2345782E8B94754A7FD168C'
 
@@ -154,6 +155,85 @@ def shutdown(child):
             child.wait(timeout=2)
 
 
+class Hotspot:
+    """The worker owns its transient WLAN session. EOF also works on a helper crash."""
+    def __init__(self, key):
+        self.state = b'W'
+        self.waiting = False
+        self.closing = False
+        self.last = time.monotonic()
+        if len(key) != 32 or any(ch not in b'0123456789abcdef' for ch in key):
+            raise ValueError('Invalid hotspot session')
+        system = Path(os.environ['SystemRoot'])
+        shell = system/'System32/WindowsPowerShell/v1.0/powershell.exe'
+        script = Path(__file__).with_name('hotspot.ps1').resolve()
+        env = dict(os.environ, PSModulePath=str(shell.parent/'Modules'))
+        self.process = sp.Popen([shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy',
+                                 'Bypass', '-File', script], cwd=system, env=env,
+                                stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                                creationflags=sp.CREATE_NO_WINDOW)
+        threading.Thread(target=self.read, daemon=True).start()
+        self.process.stdin.write(key+b'\n')
+        self.process.stdin.flush()
+
+    def read(self):
+        with self.process.stdout as out:
+            for line in out:
+                code = line.strip()
+                if code == b'?':
+                    self.waiting = True
+                elif len(code) == 1 and code in b'0123456789UTBIFVLXEMRNG':
+                    self.state = code
+        if self.state == b'W' or self.state.isdigit():
+            self.state = b'E'
+
+    def pulse(self):
+        now = time.monotonic()
+        if self.waiting and not self.closing and now-self.last >= 1 and self.process.poll() is None:
+            self.waiting = False
+            self.last = now
+            try:
+                self.process.stdin.write(b'.\n')
+                self.process.stdin.flush()
+            except OSError:
+                self.state = b'E'
+
+    def status(self):
+        if self.closing:
+            rc = self.process.poll()
+            return b'Q' if rc is None else b'O' if rc == 0 else b'X'
+        return self.state
+
+    def stop(self):
+        self.closing = True
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
+
+    def close(self):
+        self.stop()
+        try:
+            return self.process.wait(timeout=12) == 0
+        except sp.TimeoutExpired:
+            # Leave the worker alive to finish its finally block on EOF.
+            return False
+
+
+def receive_key(channel):
+    channel.settimeout(3)
+    try:
+        key = b''
+        while len(key) < 32:
+            part = channel.recv(32-len(key))
+            if not part:
+                raise ConnectionError('Incomplete hotspot request')
+            key += part
+        return key
+    finally:
+        channel.settimeout(.3)
+
+
 def main():
     if sys.argv[1:] == ['--unlock']:
         try:
@@ -166,6 +246,7 @@ def main():
     pid, address, mode, port, token = sys.argv[1:]
     mode, _, option = mode.partition('-')
     payload = config(address, mode, option in ('full', 'guard'))
+    hotspot = None
     armed = manual = False
     kernel = c.WinDLL('kernel32', use_last_error=True)
     kernel.OpenProcess.restype = w.HANDLE
@@ -193,11 +274,30 @@ def main():
                 deadline = time.monotonic() + 20
                 while child.poll() is None and kernel.WaitForSingleObject(parent, 0) == 258:
                     try:
+                        if hotspot:
+                            hotspot.pulse()
                         command = channel.recv(1)
                         if command == b'A' and option == 'guard' and not armed:
                             firewall(address)
                             armed = True
                             channel.sendall(b'K')
+                        elif command == b'H' and option in ('full', 'guard'):
+                            key = receive_key(channel)
+                            if hotspot is not None and hotspot.process.poll() is not None:
+                                hotspot.stop()
+                                hotspot = None
+                            if hotspot is None:
+                                try:
+                                    hotspot = Hotspot(key)
+                                except OSError:
+                                    hotspot = None
+                                channel.sendall(hotspot.status() if hotspot else b'E')
+                            else:
+                                channel.sendall(b'B')
+                        elif command in (b'S', b'J') and option in ('full', 'guard'):
+                            if command == b'J' and hotspot:
+                                hotspot.stop()
+                            channel.sendall(hotspot.status() if hotspot else b'O')
                         elif command == b'D':
                             manual = True
                             break
@@ -209,10 +309,13 @@ def main():
                             break
             finally:
                 try:
+                    clean = not hotspot or hotspot.close()
                     shutdown(child)
                 finally:
                     if armed and manual:
                         firewall()
+                if not clean:
+                    c.windll.user32.MessageBoxW(None, 'Check Mobile hotspot in Windows Settings. Could not confirm shutdown.', 'LinkFusion', 48)
     finally:
         kernel.CloseHandle(parent)
 

@@ -427,6 +427,10 @@ async def session(n,key,proc,ips,devices,auth=None):
  m.paths.extend(path_type(p) for p in paths)
  m.allowed=eligible
  q=a.Queue(128)
+ route=None
+ if not server and '--tun' in sys.argv:
+  import windows_routing
+  route=windows_routing.Routing('--full' in sys.argv,'--kill-switch' in sys.argv)
  if controlled:
   import threading
   manual=threading.Event()
@@ -447,6 +451,9 @@ async def session(n,key,proc,ips,devices,auth=None):
   def commands():
    while True:
     cmd=os.read(sys.stdin.fileno(),1)
+    if cmd in (b'H',b'J'):
+     if route:route.share_command(cmd,lambda n:os.read(sys.stdin.fileno(),n))
+     continue
     if cmd in relay_upload.COMMANDS or cmd in (b'S',b'V'):
      if cmd in (b'S',b'V'):
       try:settings=stability.read_settings(lambda n:os.read(sys.stdin.fileno(),n))
@@ -482,9 +489,7 @@ async def session(n,key,proc,ips,devices,auth=None):
  if not server:
   listener=await a.start_server(m.client,'127.0.0.1',int(os.getenv('LINKFUSION_PROXY_PORT','18765')))
   async def announce():
-   if '--tun' in sys.argv:
-    import windows_routing
-    route=windows_routing.Routing('--full' in sys.argv,'--kill-switch' in sys.argv)
+   if route:
     try:
      await a.to_thread(route.start,address,'udp')
      print('ready',flush=True)

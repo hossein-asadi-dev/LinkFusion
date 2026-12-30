@@ -104,6 +104,36 @@ may need to reconnect when switching routes.
   Two links can use roughly twice the data. Switch modes during an MPTCP session.
 - The **classic** launcher also supports SSH transport using the configured identity.
 
+### Share a Full Tunnel over Wi-Fi
+
+Use Windows 11 24H2 or newer with a Wi-Fi adapter that supports Windows
+Mobile hotspot. LinkFusion uses the [per-session Windows tethering API](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager).
+No relay changes or new server ports are required.
+
+1. Select the input adapters, a UDP or MPTCP profile, **Route Windows traffic**
+   and **Full Tunnel**. Click **Connect / Apply** and approve Windows routing.
+2. Once connected, open **Wi-Fi Hotspot** and choose **Start sharing**.
+   Wait for **ON**. Use **Show** to reveal this session's password.
+3. On the other device join the displayed network. During the first test,
+   disable other data paths on that device. Compare the public IP shown by
+   [Cloudflare trace](https://speed.cloudflare.com/cdn-cgi/trace) on both devices.
+   Check the `ip=` line on the same address family. Test DNS and your apps too.
+4. Choose **Stop sharing** to leave the PC connected. **Disconnect** also
+   ends sharing. Closing the hotspot dialog alone keeps sharing active.
+
+The app requests the exact tunnel profile, checks Windows source address
+selection and the Wi-Fi Direct adapter, and refuses conflicting sharing
+configurations. It never switches the source to a physical adapter. Windows
+chooses the band. If the driver cannot run Wi-Fi and hotspot concurrently,
+use a separate adapter or wired uplink. The temporary SSID and password
+change on every start. Clients share the current user's relay allowance.
+
+The device count reports Wi-Fi associations. Only a test from a connected
+device can verify forwarding end to end. The Windows Kill Switch applies
+to the PC and is not a guarantee against leaks on downstream devices.
+If Windows reports a shutdown failure, verify **Settings → Network & internet
+→ Mobile hotspot** is off before reconnecting.
+
 ## Deployment notes
 
 - For Windows routing, install the matching sing-box 1.14.12 binary in
