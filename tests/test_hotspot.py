@@ -42,8 +42,9 @@ class HotspotTests(unittest.TestCase):
         self.assertEqual(stream.read(), b'Y')
         self.pipe.sendall.assert_called_once_with(b'H'+self.key)
         output.assert_called_once_with('hotspot W', flush=True)
-        self.pipe.recv.return_value = b'0'
+        self.pipe.recv.side_effect = [b'0', b'\x00', b'\x02', b'{', b'}']
         self.route.exchange(b'S')
+        self.pipe.recv.side_effect = None
         self.assertEqual(self.route.sharing, b'0')
         self.pipe.recv.return_value = b'Q'
         self.route.share_command(b'J', None)

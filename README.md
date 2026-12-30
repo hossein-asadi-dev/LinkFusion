@@ -132,6 +132,33 @@ chooses the band. If the driver cannot run Wi-Fi and hotspot concurrently,
 use a separate adapter or wired uplink. The temporary SSID and password
 change on every start. Clients share the current user's relay allowance.
 
+**Connected devices** appears below the password when the QR code is hidden.
+It shows the current Windows client list, live Mbps and session totals from
+each device's perspective. Select a row to see its MAC address. The isolated
+counter uses Windows Packet Monitor on the hotspot adapter only. It counts
+unicast IPv4/IPv6 bytes by MAC in memory, without saving packets or a
+device history. Changing a randomized MAC starts a new counter. These
+totals can include local traffic and differ from relay billing. When native
+counters are unavailable, a single stable device may show an explicitly
+marked adapter estimate. Dashes mean no measurement is available.
+
+If Wi-Fi connects but websites fail, try the same Cloudflare trace URL
+on the PC and the device. When available, the selected row reports IPv4
+UDP DNS queries/replies and TCP 443 SYN/SYN-ACK counts. Compare changes
+while loading the page. These counts include retries and background
+traffic and cannot confirm page delivery. Encrypted DNS and QUIC traffic
+do not appear as ordinary DNS and TCP handshakes.
+
+For an optional workaround, select one device and click **Enable web proxy**.
+Set that Wi-Fi network's manual HTTP proxy to the displayed hotspot address
+and port on the device. Only HTTPS CONNECT to port 443 is supported. This
+uses the relay even if ordinary forwarding or DNS on the device is broken.
+Apps that ignore proxy settings still need working Windows sharing. The
+listener is bound to the private hotspot IPv4 address, accepts the selected
+device's IP only and stops if its association disappears or sharing ends.
+It makes no firewall changes. Local firewall policy can prevent connections.
+Use **Stop web proxy** and reset the device's Wi-Fi proxy to **None** when done.
+
 The device count reports Wi-Fi associations. Only a test from a connected
 device can verify forwarding end to end. The Windows Kill Switch applies
 to the PC and is not a guarantee against leaks on downstream devices.

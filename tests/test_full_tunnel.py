@@ -22,6 +22,7 @@ class FullRoutingTests(unittest.TestCase):
             self.assertEqual({ipaddress.ip_interface(a).version for a in tun['address']}, {4,6})
             self.assertIn('192.0.2.9/32', tun['route_exclude_address'])
             self.assertEqual(tun['dns_mode'], 'hijack')
+            self.assertEqual(tun['mtu'], 1500)
             self.assertTrue(tun['strict_route'])
             self.assertEqual(config['route']['final'], 'relay')
             self.assertEqual(config['route']['rules'], [dict(port=53,action='hijack-dns')])

@@ -2,6 +2,9 @@
 from io import BytesIO
 import secrets
 import tkinter as tk
+from tkinter import ttk
+
+from hotspot_proxy import WebProxy, pair
 
 BG, CARD, TEXT, MUTED = '#0b1322', '#142239', '#f3f8ff', '#a3b6d2'
 MINT, GOLD = '#48e2bc', '#ffce79'
@@ -34,6 +37,99 @@ def wifi_png(ssid, password):
     return image.getvalue()
 
 
+def volume(size):
+    if size is None:
+        return '—'
+    for unit, scale in (('GB', 1e9), ('MB', 1e6), ('KB', 1e3)):
+        if size >= scale:
+            return f'{size/scale:.2f} {unit}'
+    return f'{int(size)} B'
+
+
+def device_values(row):
+    def speed(key):
+        value = row.get(key)
+        if value is None:
+            return '—'
+        return '<0.01' if 0 < value < .01 else f'{value:.2f}'
+
+    down, up = row.get('down'), row.get('up')
+    total = None if down is None or up is None else down + up
+    return (row.get('name') or 'Device '+row['mac'][-5:], row.get('ip') or '—',
+            speed('rx'), speed('tx'), volume(down), volume(up), volume(total))
+
+
+class DeviceTable(tk.Frame):
+    def __init__(self, parent):
+        super().__init__(parent, bg=BG)
+        bar = tk.Frame(self, bg=BG)
+        bar.pack(fill='x', pady=(10, 5))
+        tk.Label(bar, text='CONNECTED DEVICES', fg=MUTED, bg=BG,
+                 font=('Segoe UI', 9, 'bold')).pack(side='left')
+        tk.Label(bar, text='Traffic this session', fg=MUTED, bg=BG).pack(side='right')
+        columns = ('Device', 'Address', '↓ Mbps', '↑ Mbps', 'Received', 'Sent', 'Total')
+        frame = tk.Frame(self, bg=BG)
+        frame.pack(fill='x')
+        self.tree = ttk.Treeview(frame, show='headings', columns=columns, height=3,
+                                 selectmode='browse')
+        for index, (name, width) in enumerate(zip(columns, (150, 117, 78, 78, 92, 92, 96))):
+            anchor = 'w' if index < 2 else 'center'
+            self.tree.heading(name, text=name, anchor=anchor)
+            self.tree.column(name, anchor=anchor, width=width, minwidth=60)
+        scroll = ttk.Scrollbar(frame, orient='vertical', command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.tag_configure('meter', foreground=MINT)
+        self.tree.tag_configure('estimate', foreground=GOLD)
+        self.tree.tag_configure('pending', foreground=MUTED)
+        scroll.pack(side='right', fill='y')
+        self.tree.pack(side='left', fill='x', expand=True)
+        self.detail = tk.Label(self, bg=BG, fg=TEXT, anchor='w', font=('Segoe UI', 9))
+        self.detail.pack(fill='x', pady=(5, 0))
+        self.help = tk.Label(self, bg=BG, fg=MUTED, anchor='w', font=('Segoe UI', 9))
+        self.help.pack(fill='x')
+        self.tree.bind('<<TreeviewSelect>>', self.select)
+        self.rows = {}
+
+    def select(self, event=None):
+        row = self.rows.get(next(iter(self.tree.selection()), None))
+        if not row and len(self.rows) == 1:
+            row = next(iter(self.rows.values()))
+        info = 'Select a device for its full name and MAC address.' if self.rows else ''
+        if row:
+            info = f"{row.get('name') or 'Unnamed device'}   ·   {row['mac'].upper()}"
+            if 'probes' in row:
+                dns, replies, syn, ack = row['probes']
+                info += f'   ·   IPv4 DNS queries / replies   {dns} / {replies}   ·   TCP 443 SYN / SYN-ACK   {syn} / {ack}'
+        self.detail.config(text=info)
+
+    def update_rows(self, report, count):
+        rows = {r['mac']: r for r in report.get('rows', [])}
+        for key in self.tree.get_children():
+            if key not in rows:
+                self.tree.delete(key)
+        for key, row in rows.items():
+            tag = 'estimate' if row.get('estimate') else 'meter' if 'down' in row else 'pending'
+            if not self.tree.exists(key):
+                self.tree.insert('', 'end', iid=key)
+            self.tree.item(key, values=device_values(row), tags=(tag,))
+        self.rows = rows
+        self.select()
+        if not count:
+            message = 'Waiting for a device to join…'
+        elif len(rows) != count:
+            message = 'Waiting for Windows to report the connected devices…'
+        elif report.get('missing'):
+            message = '—  Per-device counters unavailable or waiting for traffic. Shared totals are never split.'
+        elif report.get('estimated'):
+            message = 'Estimated from the hotspot adapter while one device is connected.'
+        elif report.get('partial'):
+            message = 'Some packets were missed. Usage is approximate.'
+        else:
+            message = 'Rates are measured at the hotspot. Received and sent are from the device’s perspective.'
+        self.help.config(text=message, fg=GOLD if count and any(report.get(k) for k in
+                         ('estimated', 'missing', 'partial')) else MUTED)
+
+
 class Sharing:
     def __init__(self, parent, toolbar, connection):
         self.parent = parent
@@ -41,6 +137,8 @@ class Sharing:
         self.dialog = None
         self.key = None
         self.qr_image = None
+        self.report = {}
+        self.proxy = None
         self.state = 'O'
         self.button = tk.Button(toolbar, text='Wi-Fi Hotspot', command=self.open,
                                 relief='flat', bg=CARD, fg=TEXT, padx=13, pady=7)
@@ -89,10 +187,56 @@ class Sharing:
                  bg=CARD, fg=MUTED, font=('Segoe UI', 9)).pack()
         tk.Label(win, text='A new password is created each time. Disconnect ends sharing.',
                  bg=BG, fg=MUTED, font=('Segoe UI', 9)).pack(anchor='w', pady=12)
+        self.table = DeviceTable(win)
+        controls = tk.Frame(self.table, bg=BG)
+        controls.pack(fill='x', pady=(6, 0))
+        self.web = tk.Button(controls, text='Enable web proxy', command=self.toggle_web,
+                             bg=CARD, fg=MINT, relief='flat', padx=8)
+        self.web.pack(side='left')
+        self.web_note = tk.Label(controls, fg=MUTED, bg=BG, anchor='w')
+        self.web_note.pack(side='left', padx=8)
+        self.table.tree.bind('<<TreeviewSelect>>', self.web_status, add='+')
         self.action = tk.Button(win, relief='flat', command=self.click, pady=8,
                                 font=('Segoe UI', 10, 'bold'), fg=BG)
         self.action.pack(fill='x')
         self.render()
+
+    def selected(self):
+        rows = self.table.rows
+        if len(rows) == 1:
+            return next(iter(rows.values()))
+        return rows.get(next(iter(self.table.tree.selection()), None))
+
+    def web_status(self, event=None):
+        if not self.dialog:
+            return
+        row = self.selected()
+        if self.proxy:
+            proxy = self.proxy
+            self.web.config(text='Stop web proxy', state='normal', fg=GOLD)
+            note = (f'{proxy.peer}  ·  Manual Wi-Fi proxy   {proxy.gateway}   Port {proxy.port}'
+                    f'   ·   {proxy.requests} HTTPS tunnels')
+        else:
+            available = row and pair(self.report.get('gateway'), row.get('ip'))
+            self.web.config(text='Enable web proxy', state='normal' if available else 'disabled', fg=MINT)
+            note = ('Optional HTTPS fallback for '+row['ip']+' if websites do not open.'
+                    if available else 'Select a device with an IPv4 address to enable the optional HTTPS fallback.')
+        self.web_note.config(text=note, fg=MINT if self.proxy else MUTED)
+
+    def toggle_web(self):
+        if self.proxy:
+            self.proxy.close()
+            self.proxy = None
+        else:
+            row = self.selected()
+            if not (row and self.connection() and self.key and self.state.isdigit()):
+                return
+            try:
+                self.proxy = WebProxy(self.report.get('gateway'), row.get('ip'), row['mac'])
+            except (OSError, ValueError, RuntimeError):
+                self.web_note.config(text='Cannot start the proxy on this hotspot address.', fg=GOLD)
+                return
+        self.web_status()
 
     def toggle(self):
         masked = bool(self.secret['show'])
@@ -104,6 +248,8 @@ class Sharing:
         self.qr_view.config(image='')
         self.qr_image = None
         self.qr_button.config(text='Show QR')
+        if self.state.isdigit() and self.key and self.connection():
+            self.table.pack(before=self.action, fill='x', pady=(0, 10))
 
     def toggle_qr(self):
         if self.qr_image is not None:
@@ -117,6 +263,7 @@ class Sharing:
         except (ImportError, tk.TclError, ValueError):
             self.note.config(text='QR unavailable. Run Setup.cmd or join using the password.', fg=GOLD)
             return
+        self.table.pack_forget()
         self.qr_view.config(image=self.qr_image)
         self.qr_panel.grid(row=2, column=0, columnspan=3, pady=(4, 0))
         self.qr_button.config(text='Hide QR')
@@ -143,11 +290,26 @@ class Sharing:
             state = 'E'
         self.update(state)
 
+    def devices(self, report):
+        if not self.state.isdigit() or not self.key:
+            return
+        if self.proxy and not self.proxy.refresh(report):
+            self.proxy = None
+        self.report = report
+        if self.dialog is not None:
+            self.table.update_rows(report, int(self.state))
+            self.web_status()
+
     def update(self, code):
         if code not in ERRORS and (len(code) != 1 or code not in 'OWQ0123456789'):
             code = 'E'
         if self.state == 'Q' and (code.isdigit() or code == 'W'):
             return
+        if self.state != code:
+            self.report = {}
+            if self.proxy:
+                self.proxy.close()
+                self.proxy = None
         self.state = code
         if not code.isdigit() and code != 'W':
             self.key = None
@@ -165,7 +327,7 @@ class Sharing:
         if self.dialog is None:
             return
         if active:
-            note = 'Join this network on your other device. Traffic uses the connected Full Tunnel.'
+            note = 'Join this network on your other device. Check internet access on that device.'
             badge = 'ON  ·  '+self.state+' connected'
         elif busy:
             note = 'Waiting for Windows to confirm the change…'
@@ -178,6 +340,13 @@ class Sharing:
         self.note.config(text=note, fg=GOLD if error else MUTED)
         if not active:
             self.clear_qr()
+            self.table.update_rows({}, 0)
+            self.table.pack_forget()
+        elif self.qr_image is None:
+            self.table.pack(before=self.action, fill='x', pady=(0, 10))
+        if active:
+            self.table.update_rows(self.report, int(self.state))
+            self.web_status()
         self.qr_button.config(state='normal' if active else 'disabled')
         self.name.set('LinkFusion-'+self.key[:8] if active else '—')
         self.password.set(self.key[8:] if active else '')

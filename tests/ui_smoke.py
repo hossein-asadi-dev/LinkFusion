@@ -43,10 +43,28 @@ tick()
 assert sharing.name.get()=='LinkFusion-'+key[:8]
 assert sharing.password.get()==key[8:] and sharing.secret['show']=='*'
 assert '2 connected' in sharing.badge['text']
+devices = [dict(mac='02:00:00:00:00:01', name='Phone', ip='192.168.137.2',
+                down=1500000, up=500000, rx=8.5, tx=2.3),
+           dict(mac='02:00:00:00:00:02', name='Tablet', ip='192.168.137.3')]
+report = dict(rows=devices, gateway='192.168.137.1', missing=True)
+events.put((proc,'UDP / Windows',b'hotspot-devices '+json.dumps(report).encode()))
+tick()
+rows = sharing.table.tree
+assert len(rows.get_children()) == 2
+assert rows.item(devices[0]['mac'], 'values')[-1] == '2.00 MB'
+rows.selection_set(devices[0]['mac'])
+sharing.web_status()
+assert sharing.web['state'] == 'normal'
+with patch('hotspot.WebProxy') as web:
+ sharing.web.invoke()
+ web.assert_called_once_with('192.168.137.1', '192.168.137.2', devices[0]['mac'])
+ sharing.web.invoke()
+ web.return_value.close.assert_called_once()
 sharing.qr_button.invoke()
 assert sharing.qr_image.width()==sharing.qr_image.height()>=222
 assert sharing.secret['show']=='*' and sharing.qr_button['text']=='Hide QR'
 sharing.update('3')
+assert not sharing.report and not rows.get_children()
 assert sharing.qr_image is not None
 sharing.qr_button.invoke()
 assert sharing.qr_image is None and not sharing.qr_view['image']

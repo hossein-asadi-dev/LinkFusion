@@ -653,6 +653,10 @@ def tick():
  while not events.empty():
   p,name,line=events.get()
   if p is not proc:continue
+  if line.startswith(b'hotspot-devices '):
+   try:sharing.devices(json.loads(line.split(b' ',1)[1]))
+   except (ValueError,TypeError,KeyError):sharing.devices({})
+   continue
   if line.startswith(b'hotspot '):
    sharing.update(line[8:].strip().decode('ascii',errors='replace'))
    continue

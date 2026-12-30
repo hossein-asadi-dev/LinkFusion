@@ -1,5 +1,6 @@
 """Unprivileged TUN supervisor shared by both client transports."""
 import ctypes
+import json
 import os
 from pathlib import Path
 import secrets
@@ -190,10 +191,30 @@ class Routing:
             self.sharing = code
             print('hotspot '+code.decode('ascii'), flush=True)
 
+        if request == b'S':
+            size = int.from_bytes(self.read_exact(2), 'big')
+            data = self.read_exact(size)
+            if code.isdigit():
+                try:
+                    report = json.loads(data) if data else {}
+                except (ValueError, RecursionError):
+                    report = {}
+                print('hotspot-devices '+json.dumps(report, ensure_ascii=True), flush=True)
+
+    def read_exact(self, size):
+        data = bytearray()
+        while len(data) < size:
+            part = self.channel.recv(size-len(data))
+            if not part:
+                raise ConnectionError('Routing helper closed')
+            data.extend(part)
+        return bytes(data)
+
     def monitor(self, failed):
         errors = 0
         try:
-            while not self.stopped.wait(3):
+            next_check = time.monotonic()+3
+            while not self.stopped.wait(1 if self.sharing and self.sharing.isdigit() else 3):
                 with self.lock:
                     if self.stopped.is_set():
                         return
@@ -204,7 +225,10 @@ class Routing:
                         self.exchange(b'S')
                     else:
                         channel.sendall(b'.')
+                if self.sharing and self.sharing.isdigit() and time.monotonic() < next_check:
+                    continue
                 errors = 0 if reachable(False, self.full) else errors+1
+                next_check = time.monotonic()+3
                 if errors >= 2:
                     raise ConnectionError('Tunnel unreachable. Windows routing stopped.')
         except (OSError, ValueError, sp.SubprocessError) as error:

@@ -1,4 +1,5 @@
 """Isolated Windows routing helper. The elevated entry point uses only stdlib."""
+import base64
 import ctypes as c
 from ctypes import wintypes as w
 import hashlib
@@ -6,6 +7,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import queue
 import signal
 import socket
 import subprocess as sp
@@ -34,7 +36,9 @@ def config(address, mode, full=False):
                dns_mode='disabled', route_exclude_address=exclude)
     if full:
         tun.update(address=['172.27.243.1/30', 'fd7a:115c:a1e0:77::1/126'],
-                   strict_route=True, dns_mode='hijack')
+                   # Accept full-size packets forwarded from the 1500-byte Wi-Fi
+                   # Direct interface. The local proxy terminates the IP flow.
+                   mtu=1500, strict_route=True, dns_mode='hijack')
         exclude.extend(['::1/128', 'fe80::/10', 'ff00::/8'])
         proxy = dict(type='socks', tag='relay', server='127.0.0.1', server_port=18765,
                      version='5', udp_over_tcp=dict(enabled=True, version=2))
@@ -158,6 +162,10 @@ def shutdown(child):
 class Hotspot:
     """The worker owns its transient WLAN session. EOF also works on a helper crash."""
     def __init__(self, key):
+        self.meter = None
+        self.pending = queue.Queue(maxsize=1)
+        self.collector = None
+        self.snapshot = (0, b'')
         self.state = b'W'
         self.waiting = False
         self.closing = False
@@ -176,16 +184,77 @@ class Hotspot:
         self.process.stdin.write(key+b'\n')
         self.process.stdin.flush()
 
+    def collect(self):
+        # Keep native callbacks and both sides of their pipes off the heartbeat thread.
+        script = Path(__file__).with_name('hotspot_meter.py').resolve()
+        try:
+            self.meter = sp.Popen([sys.executable, '-I', '-S', '-B', script],
+                                  stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                                  cwd=os.environ['SystemRoot'], creationflags=sp.CREATE_NO_WINDOW)
+            with self.meter.stdin as sink, self.meter.stdout as output:
+                while not self.closing:
+                    data = self.pending.get()
+                    if data is None:
+                        return
+                    sink.write(data+b'\n')
+                    sink.flush()
+                    line = output.readline(32768)
+                    if not line.startswith(b'{') or not line.endswith(b'\n'):
+                        return
+                    self.snapshot = time.monotonic(), line.strip()
+        except (OSError, ValueError):
+            self.snapshot = (0, b'')
+        finally:
+            if self.meter:
+                try:
+                    self.meter.wait(timeout=1)
+                except sp.TimeoutExpired:
+                    self.meter.kill()
+                    self.meter.wait()
+
+    def measure(self, encoded):
+        if self.closing or not encoded or len(encoded) > 65536:
+            self.snapshot = (0, b'')
+            return
+        try:
+            data = base64.b64decode(encoded, validate=True)
+            if not self.collector or not self.collector.is_alive():
+                self.collector = threading.Thread(target=self.collect, daemon=True)
+                self.collector.start()
+            self.pending.put_nowait(data)
+        except queue.Full:
+            pass
+        except (ValueError, RuntimeError):
+            self.snapshot = (0, b'')
+
+    def report(self):
+        stamp, data = self.snapshot
+        if self.closing or not self.state.isdigit() or time.monotonic()-stamp > 8:
+            data = b''
+        return len(data).to_bytes(2, 'big') + data
+
     def read(self):
         with self.process.stdout as out:
             for line in out:
                 code = line.strip()
-                if code == b'?':
+                if code.startswith(b'@'):
+                    self.measure(code[1:])
+                elif code == b'?':
                     self.waiting = True
                 elif len(code) == 1 and code in b'0123456789UTBIFVLXEMRNG':
+                    if self.state != code:
+                        self.snapshot = (0, b'')
                     self.state = code
         if self.state == b'W' or self.state.isdigit():
             self.state = b'E'
+        if getattr(self, 'collector', None):
+            try:
+                self.pending.put(None, timeout=.5)
+            except queue.Full:
+                pass
+            self.collector.join(timeout=2)
+            if self.meter and self.meter.poll() is None:
+                self.meter.kill()
 
     def pulse(self):
         now = time.monotonic()
@@ -298,6 +367,8 @@ def main():
                             if command == b'J' and hotspot:
                                 hotspot.stop()
                             channel.sendall(hotspot.status() if hotspot else b'O')
+                            if command == b'S':
+                                channel.sendall(hotspot.report() if hotspot else b'\x00\x00')
                         elif command == b'D':
                             manual = True
                             break

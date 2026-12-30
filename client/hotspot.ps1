@@ -85,6 +85,29 @@ function Get-Tunnel {
     $all | Where-Object { $_.Name -eq 'LinkFusion-TUN' -and $_.OperationalStatus -eq 'Up' -and
         $_.GetIPProperties().UnicastAddresses.Address.IPAddressToString -contains '172.27.243.1' }
 }
+function Write-ClientStats {
+    # Never include the access point credentials in the control messages.
+    try {
+        $ap = Get-AccessPoint
+        if (!$ap -or $ap.Count -gt 1) { return }
+        $stats = $ap.GetIPStatistics()
+        $addresses = @($ap.GetIPProperties().UnicastAddresses | Where-Object {
+            $_.Address.AddressFamily -eq 'InterNetwork' -and $_.PrefixLength -eq 24 -and
+            $_.Address.IPAddressToString -notlike '169.254.*' })
+        $gateway = if ($addresses.Count -eq 1) { $addresses[0].Address.IPAddressToString } else { '' }
+        $devices = @(
+            foreach ($device in $manager.GetTetheringClients()) {
+                $ip = $device.HostNames | Where-Object Type -eq 'Ipv4' | Select-Object -First 1
+                $name = $device.HostNames | Where-Object Type -eq 'DomainName' | Select-Object -First 1
+                [pscustomobject]@{mac=[string]$device.MacAddress;name=[string]$name.DisplayName;ip=[string]$ip.CanonicalName}
+            }
+        )
+        $json = [pscustomobject]@{adapter=$ap.Id; hardware=$ap.GetPhysicalAddress().ToString()
+            gateway=$gateway; sent=$stats.BytesSent; received=$stats.BytesReceived; count=[int]$manager.ClientCount
+            clients=$devices} | ConvertTo-Json -Compress -Depth 4
+        [Console]::WriteLine('@'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
+    } catch { [Console]::WriteLine('@') }
+}
 $started=$false
 $failure='E'
 try {
@@ -137,6 +160,7 @@ try {
             $count=$current
             [Console]::WriteLine([string][Math]::Min(9,$count))
         }
+        Write-ClientStats
         [Console]::WriteLine('?')
         if ([Console]::ReadLine() -ne '.') { return }
     }
