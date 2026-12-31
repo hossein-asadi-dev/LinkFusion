@@ -48,6 +48,7 @@ final class Bond implements Closeable {
         final int index;
         final DatagramSocket socket;
         final Kcp kcp;
+        final PathLoad load=new PathLoad();
         final Cipher enc=Cipher.getInstance("AES/GCM/NoPadding");
         final Cipher dec=Cipher.getInstance("AES/GCM/NoPadding");
         final Set<Long> seen=new HashSet<>();
@@ -106,7 +107,7 @@ final class Bond implements Closeable {
             if(b.length==9 && b[0]=='?') { b[0]='!';transmit(b);return; }
             if(b.length==9 && b[0]=='!') {
                 long delay=now()-ByteBuffer.wrap(b,1,8).getLong();
-                if(delay>=0 && delay<1200) { last=now();ping=delay; }
+                if(delay>=0 && delay<1200) { last=now();ping=delay;load.probe(delay); }
                 return;
             }
             if(b.length>=26 && b[0]=='R' && b[1]==1-index)
@@ -124,7 +125,7 @@ final class Bond implements Closeable {
                     ByteBuffer h=ByteBuffer.wrap(msg,1,12);
                     int order=h.getInt(), id=h.getInt(), size=h.getInt();
                     if(size!=msg.length-13) throw new IOException("Invalid mux length");
-                    if(id==-1) continue;
+                    if(id==-1) { load.ack(order,now());continue; }
                     payloadDown+=size;
                     kcp.send(ByteBuffer.allocate(13).put((byte)'D').putInt(order).putInt(-1).putInt(0).array());
                     pending.put(order,new Frame(id,Arrays.copyOfRange(msg,13,msg.length)));
@@ -140,10 +141,12 @@ final class Bond implements Closeable {
         }
     }
 
-    private Lane choose() {
+    private Lane choose(int bytes,long stamp) {
         Lane first=lanes[cursor++ & 1], other=lanes[1-first.index];
-        if(!first.live() || (other.live() && other.kcp.backlog()+32<first.kcp.backlog())) first=other;
-        return first.live() && first.kcp.backlog()<384 ? first : null;
+        double a=first.load.cost(first.live(),first.kcp.backlog(),bytes,stamp);
+        double b=other.load.cost(other.live(),other.kcp.backlog(),bytes,stamp);
+        if(Double.isInfinite(Math.min(a,b)))return null;
+        return a<=b?first:other;
     }
     void run() throws Exception {
         try {
@@ -170,10 +173,11 @@ final class Bond implements Closeable {
                 if(stamp>=probe) probe=stamp+150;
                 if(stamp-alive>20000) throw new IOException("Relay timeout");
                 for(int i=0;i<32 && !outgoing.isEmpty();i++) {
-                    Lane lane=choose();
+                    Lane lane=choose(outgoing.element().bytes.length,stamp);
                     if(lane==null) break;
                     Frame f=outgoing.remove();
                     lane.payloadUp+=f.bytes.length;
+                    lane.load.sent(seq+1,f.bytes.length,stamp);
                     lane.kcp.send(ByteBuffer.allocate(13+f.bytes.length).put((byte)'D')
                         .putInt(++seq).putInt(f.index).putInt(f.bytes.length).put(f.bytes).array());
                 }
