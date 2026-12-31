@@ -246,6 +246,24 @@ scan()
 root.after(50,lambda:beats.append(scanning))
 wait_for(lambda:not scanning)
 assert beats==[True] and len(tree.selection())==3
+usage_panel.open()
+root.update()
+assert len(usage_panel.table.get_children())==3
+usage_panel.table.selection_set('Net 0')
+root.update()
+usage_panel.limit.set('1')
+usage_panel.save()
+assert usage_panel.caps['Net 0']==1000000
+from usage import Usage
+sample_meter=Usage(['Net 0'],'UDP',usage_panel.path,background=False)
+sample_meter.record(0,up=900000)
+sample_meter.close()
+usage_panel.refresh()
+assert usage_panel.states['Net 0']=='Near limit'
+usage_panel.limit.set('0')
+usage_panel.save()
+assert not usage_panel.states['Net 0']
+usage_panel.window.destroy()
 active=list(tree.selection());ready=True
 tree.focus('10.0.1.1')
 toggle(SimpleNamespace(keysym='space'))

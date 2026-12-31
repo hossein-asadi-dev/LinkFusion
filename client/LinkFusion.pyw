@@ -1,4 +1,5 @@
-﻿import os
+﻿import os,uuid
+from usage_window import UsagePanel
 import network_tasks as net
 import client_theme as ui
 from dashboard import Workspace,metrics,TrafficGraph,link_table
@@ -77,6 +78,7 @@ def sync_links(*_):
   state='Active' if ip in running else '—'
   if ready and ip in picked and ip not in running:state='Will add'
   if ip in running and ip not in picked:state='Will drop'
+  if 'usage_panel' in globals() and usage_panel.states.get(tree.set(ip,'link'))=='Limit reached':state='Capped'
   tree.set(ip,'state',state)
  note=f'{len(picked)} of {len(tree.get_children())} selected'
  if not picked:note+='  ·  Select a link to connect'
@@ -497,6 +499,7 @@ def stop(manual=True):
  global proc
  guarded=getattr(proc,'guarded',False)
  if proc and proc.poll() is None:
+  if getattr(proc,'stop_pipe',None):proc.stdin=proc.stop_pipe
   if proc.stdin:
    if guarded and manual:
     try:proc.stdin.write(b'!');proc.stdin.flush()
@@ -626,7 +629,11 @@ def poll_jobs():
 
 def start():
  global proc,active
- links=list(tree.selection())
+ try:usage_panel.refresh()
+ except (OSError,sqlite3.Error) as error:
+  status.config(text=f'Cannot check usage limits: {error}');return
+ links=[ip for ip in tree.selection() if usage_panel.states.get(tree.set(ip,'link'))!='Limit reached']
+ if not links and tree.selection():status.config(text='Daily limit reached. Open Usage to review limits.')
  if not links:return
  mp=mode.get()=='MPTCP'
  try:
@@ -655,15 +662,17 @@ def start():
  if dup:args.append('--protect')
  script={'MPTCP':'mptcp.py','UDP':'udp.py','SSH':'dual.py'}[mode.get()]
  status.config(text='Starting tunnel…  Approve Windows UAC when prompted.' if tun else 'Starting local proxy…')
- env=dict(os.environ,LINKFUSION_RELAY=selected['name'],LINKFUSION_SPEED_TEST=backend,
+ env=dict(os.environ,LINKFUSION_USAGE_SESSION=uuid.uuid4().hex,LINKFUSION_RELAY=selected['name'],LINKFUSION_SPEED_TEST=backend,
           LINKFUSION_SESSION_BENCH='1' if direct or backend=='Relay' else '0')
  key_temp=tempfile.TemporaryDirectory(prefix='lf-session-')
  env['LINKFUSION_KEY_TEMP']=key_temp.name
- try:proc=sp.Popen([str(pathlib.Path(sys.executable).with_name('python.exe')),str(pathlib.Path(__file__).with_name(script)),*args,*links],env=env,stdout=sp.PIPE,stderr=sp.DEVNULL,stdin=sp.PIPE if args else sp.DEVNULL,creationflags=sp.CREATE_NO_WINDOW)
+ try:proc=sp.Popen([str(pathlib.Path(sys.executable).with_name('python.exe')),str(pathlib.Path(__file__).with_name(script)),*args,*links],env=env,stdout=sp.PIPE,stderr=sp.DEVNULL,stdin=sp.PIPE,creationflags=sp.CREATE_NO_WINDOW)
  except OSError as error:
   key_temp.cleanup()
   status.config(text=f'Cannot start tunnel: {error}')
   return
+ usage_panel.session=env['LINKFUSION_USAGE_SESSION']
+ if not args:proc.stop_pipe,proc.stdin=proc.stdin,None
  proc.key_temp=key_temp
  proc.backend=backend
  proc.direct=direct
@@ -753,6 +762,8 @@ def tick():
     if not tree.exists(ip):continue
     if ip in tree.selection() and line.startswith(b'{'):
      tree.set(ip,'state','Retrying' if d['ping'][i] is None else 'Active')
+    alert=usage_panel.states.get(tree.set(ip,'link'))
+    if alert:tree.set(ip,'state','Capped' if alert=='Limit reached' else '90% used')
     if 'dsamples' in d:
      sample=d['dsamples'][i]
      tree.set(ip,'dsample','-' if sample is None else 'Timeout' if not sample else f'{sample:.2f}')
@@ -786,6 +797,7 @@ route_badge=label(bar,'',mint,10,True)
 route_badge.pack(side='right',padx=6)
 refresh=ttk.Button(linksbar,text='Refresh',command=scan,style='Compact.TButton',cursor='hand2')
 refresh.pack(side='left')
+usage_panel=UsagePanel(root,linksbar,lambda:[tree.set(ip,'link') for ip in tree.get_children()])
 ttk.Button(linksbar,text='Link Test',command=show_comparison,style='Compact.TButton',cursor='hand2').pack(side='right')
 testbutton=ttk.Button(linksbar,text='Speed Test',command=speed_test,style='Compact.TButton',cursor='hand2')
 testbutton.pack(side='right',padx=8)

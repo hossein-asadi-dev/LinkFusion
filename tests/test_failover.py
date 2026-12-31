@@ -55,6 +55,27 @@ class Failover(unittest.IsolatedAsyncioTestCase):
                     lane.t.deliver()
             self.t += 10
 
+    async def test_daily_cap_stops_physical_udp_and_redirects(self):
+        import tempfile
+        import usage
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "usage.db"
+            usage.initialize(db)
+            usage.set_limit(db, "phone", 1)
+            meter = self.left.usage = usage.Usage(["phone", "wifi"], "UDP", db, background=False)
+            phone, wifi = self.left.paths
+            phone.capable = wifi.capable = True
+            meter.record(0, up=999941)
+            self.right.paths[0].transmit(b"abc")
+            self.right.paths[0].t.deliver()
+            self.assertTrue(meter.blocked(0))
+            phone.transmit(b"blocked")
+            self.assertFalse(phone.t.queue)
+            self.assertIs(phone.alternate_path(time.monotonic()), wifi)
+            wifi.transmit(b"abc")
+            meter.close()
+            self.assertEqual(usage.snapshot(db)[1], {"phone": (59, 999941), "wifi": (0, 59)})
+
     async def test_authenticated_wire_bytes_include_headers_once(self):
         lane = self.left.paths[0]
         lane.transmit(b'abc')

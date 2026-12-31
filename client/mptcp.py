@@ -27,7 +27,7 @@ def quitproc(p):
   try:p.stdin.close();p.wait(timeout=2)
   except Exception:p.kill()
 def start():
- global tx,rx,ip,vm,counts,client,up,rtts
+ global tx,rx,ip,vm,counts,client,up,rtts,usage
  if not 1<=len(links)<=8:raise ValueError('Linux MPTCP limit: 8 adapters')
  counts=[0]*len(links);up=[0]*len(links);rtts=[collections.deque(maxlen=13) for _ in links]
  runtime=P(os.environ['LOCALAPPDATA'])/'LinkFusion/runtime'
@@ -52,6 +52,10 @@ def start():
  print('VM backend:', 'Windows QEMU' if use_native else 'WSL', file=log)
  lifetime.reserve_proxy(port)
  devices.update(network_tasks.interfaces())
+ from usage import Usage
+ usage=Usage([devices[ip][1] for ip in links],'MPTCP')
+ atexit.register(usage.close)
+ usage.check(any_blocked=True)
  cmd=emulator+['-nodefaults','-display','none','-serial','stdio','-m','620','-no-reboot','-kernel',kernel,'-initrd',initrd,'-append',f'console=ttyS0 quiet panic=1 lfcount={len(links)}']
  for j in range(1,len(links)+1):
   cmd+=['-netdev',f'socket,id=n{j},listen={ip}:{19820+offset+j}','-device',f'virtio-net-pci,netdev=n{j},mac=52:54:00:ab:cd:{j:02x},romfile=']
@@ -133,10 +137,11 @@ def start():
  prev=time.monotonic()
  while not stop.is_set() and all(t.is_alive() for t in workers) and all(p.poll() is None for p in (vm,client)):
   time.sleep(1);now=time.monotonic()
+  usage.check()
   if now-max(latest.values(),default=0)>45:break
   import statistics
   rates=lambda a:[round(x*8e-6/(now-prev),3) for x in a]
-  live=[j in sockets and now-latest.get(j,0)<.32 for j in range(1,len(links)+1)]
+  live=[j in sockets and not usage.blocked(j-1) and now-latest.get(j,0)<.32 for j in range(1,len(links)+1)]
   alive={j for j,ok in enumerate(live,1) if ok}
   down_rates,up_rates=rates(counts),rates(up)
   if not protect:selector.observe(now,rates(payload_down),rates(payload_up),alive,set(quality.routes))
@@ -205,13 +210,14 @@ def transmit(j,b,probe=False):
  payload=not probe and not ack_only(b)
  if payload and not protect and (test or j in policy):
   path=(j if j in test else test[0]) if test else policy.get(j,j)
- if not test and not probe and time.monotonic()-latest.get(path,0)>.32:
-  path=next((k for k in list(sockets) if time.monotonic()-latest.get(k,0)<.24),j)
+ if not probe and (usage.blocked(path-1) or (not test and time.monotonic()-latest.get(path,0)>.32)):
+  path=next((k for k in list(sockets) if not usage.blocked(k-1) and time.monotonic()-latest.get(k,0)<.24),j)
  if not probe:totals[1]+=len(b)
  for dest in (list(sockets) if protect and not probe else [path]):
-  if dest in blocked:continue
+  if dest in blocked or usage.blocked(dest-1):continue
   try:
    sockets[dest].send(msg)
+   usage.record(dest-1,up=len(msg)+28)
    if not probe:up[dest-1]+=len(msg)
    if payload:payload_up[dest-1]+=len(b)
   except (OSError,KeyError):pass
@@ -236,10 +242,14 @@ def channel(j,local):
     while True:
      try:data=u.recv(1800)
      except s.timeout:
+      if usage.blocked(j-1):
+       opened=time.monotonic()
+       continue
       if time.monotonic()-max(opened,latest.get(j,0))>3:
        raise TimeoutError('No UDP reply. Reopening path.')
       continue
-     if j in blocked or len(data)<29:continue
+     usage.record(j-1,down=len(data)+28)
+     if usage.blocked(j-1) or j in blocked or len(data)<29:continue
      try:b=rx.decrypt(data[:12],data[12:],None)
      except Exception:continue
      failures=0
@@ -275,7 +285,7 @@ def heartbeats():
  global policy
  while True:
   now=time.monotonic()
-  live={k for k in list(sockets) if now-latest.get(k,0)<.32}
+  live={k for k in list(sockets) if not usage.blocked(k-1) and now-latest.get(k,0)<.32}
   quality.update(now,live)
   chosen=selector.up
   rates=selector.samples[0]

@@ -4,6 +4,7 @@ import dual as m
 server=m.server
 linux_client=not server and sys.platform=='linux'
 meter=None
+usage=None
 if server:
  udp_port=int(os.getenv('LINKFUSION_UDP_PORT','42002'))
 else:
@@ -134,6 +135,7 @@ class Lane:
   active=max(0.,now-start) if start is not None else 0.
   return self.switches,self.switch_seconds+active,self.switch_reason
  def stale_reason(self,now):
+  if usage and usage.blocked(self.j):return "daily limit"
   if self.switched_at is not None:return self.switch_reason
   if self.echo is None:return 'inactive' if now-self.last>=12 else ''
   # Count from receipt. Incoming traffic buys a bounded grace period, but
@@ -174,7 +176,7 @@ class Lane:
 
  def alternate_path(self,now):
   if not self.capable or self.live(now):return None
-  return max((p for p in paths if p.capable and p.live(now)),key=lambda p:p.echo,default=None)
+  return max((p for p in paths if p.capable and p.live(now)),key=lambda p:p.echo or 0,default=None)
 
  def output(self,k,data):
   packet=bytes(data)
@@ -190,6 +192,7 @@ class Lane:
    self.retry.retry(now,lambda packet:self.redirect(carrier,packet,now))
 
  def transmit(self,data):
+  if usage and usage.blocked(self.j):return
   if not self.addr or (self.drop_until and time.monotonic()<self.drop_until):return
   self.seq+=1
   nonce=struct.pack('!IQ',self.j,self.seq)
@@ -197,6 +200,7 @@ class Lane:
   try:
    if meter and not meter.charge(len(packet)+28,upload=False):return
    self.t.sendto(packet,self.addr)
+   if usage:usage.record(self.j,up=len(packet)+28)
    self.wire_bytes+=len(packet)+28  # IPv4 + UDP
   except OSError:
    # A removed NIC must not take down the remaining datagram transports.
@@ -278,6 +282,9 @@ class Receiver(a.DatagramProtocol):
   try:data=rx.decrypt(b[:12],b[12:],None)
   except InvalidTag:return
   paths[j].wire_bytes+=len(b)+28
+  if usage:
+   usage.record(j,down=len(b)+28)
+   if usage.blocked(j):return
   paths[j].incoming(data,addr,num)
 def access_enabled(identity):
  marker='restrict,command="/opt/linkfusion/start-restricted '+identity+'" '
@@ -292,6 +299,7 @@ async def tick():
  next_auth=0
  while True:
   now=time.monotonic()
+  if usage:usage.check()
   if identity and now>=next_auth:
    if (meter and not meter.refresh()) or not access_enabled(identity):raise PermissionError('Access revoked')
    next_auth=now+1
@@ -352,7 +360,7 @@ async def report():
   print(json.dumps(dict(**states,total=[sum(down),sum(up)],down=down,up=up,ping=ping,udp=True,recovered=[p.w.recovered for p in m.paths])),flush=True)
 
 async def run():
- global meter
+ global meter,usage
  if server:
   identity=os.getenv('LINKFUSION_KEY_ID')
   if identity and os.getenv('LINKFUSION_MANAGED')=='1':
@@ -371,6 +379,9 @@ async def run():
    import network_tasks
    ips=[ip for ip in sys.argv[1:] if ip not in ('--control','--tun','--full','--kill-switch')]
    devices=network_tasks.interfaces()
+   from usage import Usage
+   usage=Usage([devices[ip][1] for ip in ips],'UDP')
+   usage.check(any_blocked=True)
   n=len(ips)
   key=secrets.token_bytes(64)
   from contextlib import ExitStack
@@ -556,4 +567,5 @@ if __name__=='__main__':
   if not server:print('failed '+(str(exc) or type(exc).__name__)[:110],flush=True)
   raise
  finally:
+  if usage:usage.close()
   if meter:meter.close()

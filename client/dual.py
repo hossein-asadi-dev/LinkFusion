@@ -1,5 +1,6 @@
 import asyncio as a, sys, os, struct, secrets, socket, ipaddress, pathlib, subprocess, time
 server=sys.platform!='win32'
+usage=None
 upstream_socket=None
 direct_routes=None
 stream_ingest=False
@@ -81,7 +82,9 @@ async def send(i,data):
  p=min(available,key=lambda x:x.cost(n))
  counter=(counter+1)%4294967296
  p.reserve(counter,n,time.monotonic())
+ if usage:usage.check(any_blocked=True)
  p.w.write(header.pack(counter,i,len(data))+data)
+ if usage:usage.record(p.index,up=n)
  await p.w.drain()
 
 async def relay(i,r,w):
@@ -237,10 +240,12 @@ async def client(r,w):
 async def receive(r,q,p):
  while True:
   seq,i,n=header.unpack(await r.readexactly(12))
+  if usage:usage.record(p.index,down=12)
   if i==ACK and n==0:
    p.ack(seq)
    continue
   data=await r.readexactly(n)
+  if usage:usage.record(p.index,down=n,up=12)
   p.received+=n
   await q.put((seq,i,data))
   p.w.write(header.pack(seq,ACK,0))
@@ -291,6 +296,7 @@ async def monitor():
   print(' '.join(f'{v:.2f}' for v in rates),flush=True)
 
 async def run():
+ global usage
  loop=a.get_running_loop()
  readers=[]
  processes=[]
@@ -320,6 +326,11 @@ async def run():
   ips=sys.argv[1:]
   if not ips: raise ValueError()
   for ip in ips: ipaddress.IPv4Address(ip)
+  import network_tasks
+  from usage import Usage
+  devices=network_tasks.interfaces()
+  usage=Usage([devices[ip][1] for ip in ips],'SSH')
+  usage.check(any_blocked=True)
   path='/run/user/$(id -u)/dual-'+secrets.token_hex(12)
   import config_keys, relay_profiles
   settings=relay_profiles.connection(os.environ['LINKFUSION_RELAY'],'SSH')
@@ -338,12 +349,32 @@ async def run():
   print('ready',ips,flush=True)
  try:
   paths.extend(PathState(w) for w in lanes)
-  if not server: stats=a.create_task(monitor())
-  await a.gather(dispatch(q),*(receive(r,q,p) for r,p in zip(readers,paths)))
+  tasks=[]
+  if not server:
+   for j,p in enumerate(paths):p.index=j
+   async def supervise():
+    import threading
+    stopped=threading.Event()
+    if os.getenv('LINKFUSION_USAGE_SESSION'):
+     def watch():
+      os.read(sys.stdin.fileno(),1)
+      stopped.set()
+     threading.Thread(target=watch,daemon=True).start()
+    while not stopped.is_set():
+     usage.check(any_blocked=True)
+     await a.sleep(.1)
+    raise a.CancelledError
+   tasks.extend([monitor(),supervise()])
+  await a.gather(dispatch(q),*tasks,*(receive(r,q,p) for r,p in zip(readers,paths)))
  finally:
   for w in lanes: w.close()
   for proc in processes:
    if proc.returncode is None: proc.kill()
 if __name__=='__main__':
  try: a.run(run())
- except a.IncompleteReadError: pass
+ except (a.IncompleteReadError,a.CancelledError): pass
+ except Exception as exc:
+  if not server:print('failed '+str(exc)[:110],flush=True)
+  raise
+ finally:
+  if usage:usage.close()
