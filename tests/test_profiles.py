@@ -50,6 +50,13 @@ class ProfileTests(unittest.TestCase):
         self.data = dict(name='Lab', server='192.0.2.1')
         self.password = 'test unique passphrase'
 
+    def test_gaming_activation(self):
+        for enabled in (True, False):
+            envelope, secret = config_keys.split_config(dict(self.data, keys=identity(), gaming=enabled))
+            self.assertIs(profiles.decode_config(envelope, activation=secret)['gaming'], enabled)
+        with self.assertRaises(ValueError):
+            profiles.validate(dict(self.data, gaming='false'))
+
     def test_legacy_tls_profile_keeps_pinned_identity(self):
         files = certificate('legacy-server')
         old = {k.replace('linkfusion-', 'legacy-'): v for k, v in files.items()}

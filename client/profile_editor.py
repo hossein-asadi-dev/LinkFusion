@@ -142,6 +142,10 @@ class ProfileEditor(tk.Toplevel):
         field('ssh_port', 'SSH port', 5, 22)
         field('udp_port', 'UDP port', 6, 42002)
         field('mptcp_port', 'MPTCP port', 7, 42001)
+        self.gaming = tk.BooleanVar(self, value=data.get('gaming', False))
+        tk.Checkbutton(connection, text='Relay supports Gaming Mode', variable=self.gaming,
+                       bg=ui.CARD, fg=ui.TEXT, selectcolor=ui.BG).grid(
+                           row=9, column=0, columnspan=2, sticky='w', pady=(8, 0))
         for row, (key, title) in enumerate(zip(keys.FILES, (
                 'SSH client key', 'SSH known_hosts', 'MPTCP client cert',
                 'MPTCP client key', 'MPTCP server cert')), 1):
@@ -191,6 +195,7 @@ class ProfileEditor(tk.Toplevel):
                 if not values[key].isascii() or not values[key].isdigit():
                     raise ValueError('Enter numeric ports from 1 to 65535.')
                 values[key] = int(values[key])
+            values['gaming'] = self.gaming.get()
             if self.keys:
                 values['keys'] = self.keys
             name = profiles.save(values, self.original)

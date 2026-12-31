@@ -33,13 +33,17 @@ def validate(data):
         raise ValueError('Expected a JSON object.')
     if 'relay' in data:
         raise ValueError('Legacy alias. Use Profiles → Load installed folder to create a config.')
-    if set(data) - {'name', 'server', 'user', 'launcher', 'speed_test', 'keys', *PORTS}:
+    if set(data) - {'name', 'server', 'user', 'launcher', 'speed_test', 'keys', 'gaming', *PORTS}:
         raise ValueError('Unknown config field.')
     name = identifier(data.get('name'))
     if not isinstance(data.get('server'), str):
         raise ValueError('A server IPv4 address is required.')
     address = str(ipaddress.IPv4Address(data['server']))
     settings = dict(name=name, server=address)
+    if 'gaming' in data:
+        if type(data['gaming']) is not bool:
+            raise ValueError('Expected boolean gaming capability.')
+        settings['gaming'] = data['gaming']
     for key, default in PORTS.items():
         value = data.get(key, default)
         if type(value) is not int or not 1 <= value <= 65535:

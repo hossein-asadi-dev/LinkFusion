@@ -34,7 +34,8 @@ public final class FusionService extends VpnService {
         nm.createNotificationChannel(new NotificationChannel("vpn","LinkFusion VPN",NotificationManager.IMPORTANCE_LOW));
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,FusionService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
-        profileName=intent.getBooleanExtra("direct",false)?"joker":"joker-blue";
+        profileName=intent.getStringExtra("profile");
+        if(!Vault.valid(profileName)){stopSelf();return START_NOT_STICKY;}
         startForeground(1,new Notification.Builder(this,"vpn").setSmallIcon(R.drawable.mark)
             .setContentTitle("LinkFusion · "+profileName).setContentText("Wi-Fi + Mobile data")
             .setContentIntent(open).setOngoing(true).addAction(0,"Disconnect",stop).build());
@@ -122,6 +123,7 @@ public final class FusionService extends VpnService {
         String phase="Profile";
         try {
             JSONObject cfg=Vault.load(this,profileName);
+            if(gaming && !cfg.optBoolean("gaming",false))throw new IOException("Gaming unavailable");
             phase="Networks";status="Waiting for both networks";
             request(0,NetworkCapabilities.TRANSPORT_WIFI);
             request(1,NetworkCapabilities.TRANSPORT_CELLULAR);

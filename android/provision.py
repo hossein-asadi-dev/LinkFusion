@@ -35,6 +35,7 @@ def main():
         raise SystemExit('Unknown profile')
     fields = ('name','server','launcher','user','ssh_port','udp_port')
     only_udp = {k:profile[k] for k in fields}
+    only_udp['gaming'] = profile.get('gaming', True)
     only_udp['keys'] = {k:profile['keys'][k] for k in ('known_hosts','udp_key')}
     key = AESGCM.generate_key(bit_length=256)
     nonce = os.urandom(12)

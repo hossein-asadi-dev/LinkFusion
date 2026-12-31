@@ -23,14 +23,33 @@ Counters include other apps. Disconnect returns to normal system routing.
 The control session uses Wi-Fi. Reconnect manually after network changes.
 No kill switch, always-on support, data cap or hotspot sharing.
 
+## Portable profiles
+
+The Windows profile menu and Android use the same JSON and linkfusion://
+format. Use Import file or Paste for a restricted UDP profile. Copy / Save
+exports a link or a JSON document. A plain config contains the private
+credentials. Keep it off shared drives and synced clipboards. Password
+exports request the Windows password for that config. Imports protected
+by activation files or passwords retain the original envelope on export.
+Run `..\.venv\Scripts\python.exe tests/portable_interop.py` from android/
+with the JDK on PATH to check interoperability using disposable credentials.
+
+For two-part exports run `.venv\Scripts\python.exe android/export_profiles.py` once to create
+two encrypted JSON files in android/build/profiles and separate activation
+files in its activation subfolder. Keep the two parts separate during
+transfer. Together they grant relay access. In the app, choose Import,
+select the JSON, then select its matching .lfkey and confirm the name.
+The boolean gaming field enables the per-profile toggle. It defaults to
+false for new imports. Previously provisioned Joker profiles retain support.
+
 ## Direct Joker
 
 Run `.venv\Scripts\python.exe android/provision.py joker` with the local
 Joker credentials installed under %LOCALAPPDATA%\LinkFusion\joker.
-Select Direct Joker before connecting to use port 19052 without Blue.
+Select joker before connecting to use port 19052 without Blue.
 Both networks remain active. The direct full-tunnel launcher needs
 LINKFUSION_GAME=1 and game.py for gaming. The 39101 probe then ends
-on Joker itself. Disable Direct Joker to return to the chain.
+on Joker itself. Select joker-blue to return to the chain.
 
 ## Gaming Mode
 
