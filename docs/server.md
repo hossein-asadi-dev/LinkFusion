@@ -61,7 +61,7 @@ useradd --system --user-group --home-dir "$home" --no-create-home --shell /bin/s
 install -d -m755 "$home" "$home/.ssh" "$home/.local/linkfusion-mpt"
 install -d -m700 "$conf"
 install -m755 /root/lf-sing-box "$home/.local/linkfusion-mpt/sing-box"
-install -m644 client/udp.py client/dual.py client/full_transport.py server/bench.py \
+install -m644 client/udp.py client/game.py client/dual.py client/full_transport.py server/bench.py \
     server/relay_access.py server/relay_admin.py server/relay_policy.py "$home/"
 install -m644 server/linkfusion-mpt-link.py /usr/local/lib/
 install -m644 server/linkfusion-mpt-link.service /etc/systemd/system/

@@ -16,7 +16,7 @@ echo 0 > /etc/linkfusion-mpt-link/benchmark
 install -Dm755 lf-sing-box /opt/linkfusion/.local/linkfusion-mpt/sing-box
 python3 -m venv --system-site-packages /opt/linkfusion/venv
 /opt/linkfusion/venv/bin/pip install --no-index --no-deps kcp-*.whl
-install -m644 dual.py udp.py bench.py /opt/linkfusion/
+install -m644 dual.py udp.py game.py bench.py /opt/linkfusion/
 install -m755 start-udp /opt/linkfusion/
 install -m644 linkfusion-mpt-link.py /usr/local/lib/
 install -m644 linkfusion-mpt-link.service /run/systemd/system/

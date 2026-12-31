@@ -14,6 +14,8 @@ final class Bond implements Closeable {
     private static final byte[] FAIL = "LF-path-v1".getBytes(US_ASCII);
     private final SecretKeySpec tx, rx;
     final Lane[] lanes = new Lane[2];
+    final Game game=new Game();
+    volatile boolean gaming;
     final CountDownLatch ready = new CountDownLatch(2);
     volatile boolean stopped;
     private final BlockingQueue<Packet> incoming = new ArrayBlockingQueue<>(2048);
@@ -104,6 +106,10 @@ final class Bond implements Closeable {
             highest=Math.max(highest,n);
             seen.add(n);
             if(seen.size()>8192) seen.removeIf(v -> v<=highest-4096);
+            if(gaming && b.length>=30 && b[0]=='G'){
+                game.receive(b,flows,index);
+                return;
+            }
             if(b.length==9 && b[0]=='?') { b[0]='!';transmit(b);return; }
             if(b.length==9 && b[0]=='!') {
                 long delay=now()-ByteBuffer.wrap(b,1,8).getLong();
@@ -172,6 +178,7 @@ final class Bond implements Closeable {
                 }
                 if(stamp>=probe) probe=stamp+150;
                 if(stamp-alive>20000) throw new IOException("Relay timeout");
+                if(gaming)game.flush(lanes);
                 for(int i=0;i<32 && !outgoing.isEmpty();i++) {
                     Lane lane=choose(outgoing.element().bytes.length,stamp);
                     if(lane==null) break;

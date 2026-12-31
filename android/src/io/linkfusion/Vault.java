@@ -26,8 +26,9 @@ final class Vault {
         Files.write(new File(ctx.getFilesDir(),"device.der").toPath(),ks.getCertificate(ALIAS).getPublicKey().getEncoded());
         return ks;
     }
-    static JSONObject load(Context ctx) throws Exception {
-        File file=new File(ctx.getFilesDir(),"joker-blue.enc");
+    static JSONObject load(Context ctx,String name) throws Exception {
+        if(!"joker".equals(name) && !"joker-blue".equals(name))throw new IOException("Unknown profile");
+        File file=new File(ctx.getFilesDir(),name+".enc");
         if(file.length()<284 || file.length()>524288) throw new IOException("Missing profile");
         byte[] data=Files.readAllBytes(file.toPath());
         Cipher unwrap=Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
@@ -41,7 +42,7 @@ final class Vault {
         byte[] plain=aes.doFinal(data,268,data.length-268);
         try {
             JSONObject profile=new JSONObject(new String(plain,UTF_8));
-            if(!"joker-blue".equals(profile.getString("name")) ||
+            if(!name.equals(profile.getString("name")) ||
                !"restricted".equals(profile.getString("launcher"))) throw new IOException("Invalid profile");
             return profile;
         } finally { Arrays.fill(plain,(byte)0); }

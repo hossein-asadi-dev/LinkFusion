@@ -217,6 +217,9 @@ class Lane:
   if len(self.seen)>8192:self.seen={x for x in self.seen if x>self.top-4096}
   now=time.monotonic()
   self.last=now
+  if data[:1]==b"G":
+   if game_session:game_session.incoming(data)
+   return
   # Probe the physical socket outside ordered KCP. Relayed data cannot
   # falsely mark a failed link healthy, even during one-way loss.
   if self.capable:
@@ -428,6 +431,8 @@ async def session(n,key,proc,ips,devices,auth=None):
   auth.close()
  tx,rx=AESGCM(key[:32]),AESGCM(key[32:])
  if server:tx,rx=rx,tx
+ global game_session
+ game_session=None
  paths=[Lane(j) for j in range(n)]
  for j,p in enumerate(paths):
   if server and j:p.t=paths[0].t;continue
@@ -439,6 +444,9 @@ async def session(n,key,proc,ips,devices,auth=None):
   if not server:
    p.k.enqueue(b'P')
    if n>1:p.k.enqueue(FAILOVER)
+ if sys.platform=='linux' and (os.getenv('LINKFUSION_GAME')=='1' or os.getenv('LINKFUSION_UPSTREAM_SOCKET') or getattr(m,'upstream_socket',None)):
+  import game
+  game_session=game.start(m,paths,server)
  if server:print('OK',flush=True)
  timer=a.create_task(tick())
  await a.wait_for(a.gather(*(p.ready.wait() for p in paths)),15)
@@ -566,6 +574,7 @@ async def session(n,key,proc,ips,devices,auth=None):
     if lane.capable:
      for _ in range(3):lane.transmit(b'bye')
    listener.close()
+  if game_session:game_session.close()
   for lane in paths:lane.t.close()
 if __name__=='__main__':
  try:a.run(run())

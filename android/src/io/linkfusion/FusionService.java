@@ -19,6 +19,8 @@ public final class FusionService extends VpnService {
     static volatile boolean running;
     static volatile Bond current;
     private volatile boolean stopping;
+    private boolean gaming;
+    private String profileName;
     private volatile Thread worker;
     private volatile Socket control;
     private ConnectivityManager manager;
@@ -32,10 +34,12 @@ public final class FusionService extends VpnService {
         nm.createNotificationChannel(new NotificationChannel("vpn","LinkFusion VPN",NotificationManager.IMPORTANCE_LOW));
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,FusionService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
+        profileName=intent.getBooleanExtra("direct",false)?"joker":"joker-blue";
         startForeground(1,new Notification.Builder(this,"vpn").setSmallIcon(R.drawable.mark)
-            .setContentTitle("LinkFusion · Joker-Blue").setContentText("Wi-Fi + Mobile data")
+            .setContentTitle("LinkFusion · "+profileName).setContentText("Wi-Fi + Mobile data")
             .setContentIntent(open).setOngoing(true).addAction(0,"Disconnect",stop).build());
         stopping=false; running=true;
+        gaming=intent.getBooleanExtra("game",false);
         manager=getSystemService(ConnectivityManager.class);
         worker=new Thread(this::connect,"LF-control");worker.start();
         return START_NOT_STICKY;
@@ -70,7 +74,7 @@ public final class FusionService extends VpnService {
         JSONObject keys=profile.getJSONObject("keys");
         jsch.setKnownHosts(new ByteArrayInputStream(keys.getString("known_hosts").getBytes(US_ASCII)));
         byte[] key=keys.getString("udp_key").getBytes(US_ASCII);
-        try { jsch.addIdentity("joker-blue",key,null,null); } finally { Arrays.fill(key,(byte)0); }
+        try { jsch.addIdentity(profileName,key,null,null); } finally { Arrays.fill(key,(byte)0); }
         Session ssh=jsch.getSession(profile.getString("user"),profile.getString("server"),profile.getInt("ssh_port"));
         ssh.setConfig("StrictHostKeyChecking","yes");
         ssh.setConfig("PreferredAuthentications","publickey");
@@ -117,7 +121,7 @@ public final class FusionService extends VpnService {
         boolean started=false;
         String phase="Profile";
         try {
-            JSONObject cfg=Vault.load(this);
+            JSONObject cfg=Vault.load(this,profileName);
             phase="Networks";status="Waiting for both networks";
             request(0,NetworkCapabilities.TRANSPORT_WIFI);
             request(1,NetworkCapabilities.TRANSPORT_CELLULAR);
@@ -144,6 +148,7 @@ public final class FusionService extends VpnService {
             ssh=login(cfg,selected[0],secret);
             status=phase="Negotiating two paths";
             Bond session=bond=new Bond(secret,links[0],links[1]);
+            bond.gaming=gaming;
             Arrays.fill(secret,(byte)0);
             new Thread(() -> {
                 try { session.run(); } catch(Exception e) { session.close(); }
@@ -155,7 +160,7 @@ public final class FusionService extends VpnService {
                 "\n  username: 'lf'\n  password: '"+socks.token+"'\n  udp: 'tcp'\nmisc:\n  log-level: error\n";
             Files.write(conf.toPath(),yaml.getBytes(US_ASCII));
             if(stopping) return;
-            vpn=new Builder().setSession("Joker-Blue").setMtu(1350)
+            vpn=new Builder().setSession(profileName).setMtu(1350)
                 .addAddress("172.27.243.1",30).addAddress("fd7a:115c:a1e0:77::1",126)
                 .addRoute("0.0.0.0",0).addRoute("::",0).addDnsServer("1.1.1.1")
                 .setUnderlyingNetworks(selected).setMetered(true).establish();
@@ -168,6 +173,7 @@ public final class FusionService extends VpnService {
                 wifiStats=metrics(bond.lanes[0]); mobileStats=metrics(bond.lanes[1]);
                 status=bond.lanes[0].live() && bond.lanes[1].live()?"Connected · 2 links":
                     bond.lanes[0].live() || bond.lanes[1].live()?"Degraded · 1 link":"Waiting for relay";
+                if(gaming)status="Gaming · "+status;
                 Thread.sleep(500);
             }
             if(!stopping) status="Tunnel stopped";

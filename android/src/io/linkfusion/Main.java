@@ -14,6 +14,8 @@ public class Main extends Activity {
     private LinearLayout layout;
     private TextView status,wifi,mobile;
     private Button action;
+    private CheckBox gaming;
+    private CheckBox direct;
     private volatile boolean initialized;
     private final Handler timer=new Handler(Looper.getMainLooper());
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -36,7 +38,11 @@ public class Main extends Activity {
         layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(24),dp(48),dp(24),dp(46));root.addView(layout);setContentView(root);
         text("LinkFusion",32,Color.WHITE,10).setTypeface(Typeface.DEFAULT_BOLD);
-        text("JOKER → BLUE    /    UDP + KCP",13,SKY,8);
+        direct=new CheckBox(this);
+        direct.setTextColor(SKY);
+        direct.setChecked(getPreferences(0).getBoolean("direct",false));
+        direct.setOnCheckedChangeListener((v,on)->getPreferences(0).edit().putBoolean("direct",on).apply());
+        layout.addView(direct);
         status=text("Preparing device…",21,MINT,32);
         wifi=card("Wi-Fi",MINT);mobile=card("Mobile data",SKY);
         action=new Button(this);action.setBackground(box(MINT));action.setTextColor(INK);
@@ -46,6 +52,12 @@ public class Main extends Activity {
         Button test=new Button(this);
         test.setText("Check VPN · 512 KB");
         layout.addView(test);
+        gaming=new CheckBox(this);
+        gaming.setText("Gaming Mode · duplicate UDP over both links");
+        gaming.setTextColor(MINT);
+        gaming.setChecked(getPreferences(0).getBoolean("game",false));
+        gaming.setOnCheckedChangeListener((v,on)->getPreferences(0).edit().putBoolean("game",on).apply());
+        layout.addView(gaming);
         TextView result=text("",14,SKY,10);
         test.setOnClickListener(v -> {
             test.setEnabled(false);
@@ -66,17 +78,21 @@ public class Main extends Activity {
             catch(Exception e){runOnUiThread(() -> status.setText("Device keystore unavailable"));}
         }).start();
     }
-    private void connect(){startForegroundService(new Intent(this,FusionService.class));}
+    private void connect(){startForegroundService(new Intent(this,FusionService.class)
+        .putExtra("direct",direct.isChecked()).putExtra("game",gaming.isChecked()));}
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==7 && result==RESULT_OK) connect();
     }
     private final Runnable render=new Runnable(){
         public void run(){
-            boolean has=initialized && new File(getFilesDir(),"joker-blue.enc").isFile();
+            direct.setEnabled(!FusionService.running);
+            direct.setText(direct.isChecked()?"Direct Joker · Blue bypassed":"Direct Joker off · Joker → Blue");
+            boolean has=initialized && new File(getFilesDir(),direct.isChecked()?"joker.enc":"joker-blue.enc").isFile();
             action.setEnabled(has || FusionService.running);
+            gaming.setEnabled(!FusionService.running);
             action.setText(FusionService.running?"Disconnect":"Connect both links");
-            if(initialized) status.setText(has?FusionService.status:"Waiting for Joker-Blue profile");
+            if(initialized) status.setText(has?FusionService.status:"Waiting for selected profile");
             wifi.setText(FusionService.wifiStats);mobile.setText(FusionService.mobileStats);
             timer.postDelayed(this,600);
         }

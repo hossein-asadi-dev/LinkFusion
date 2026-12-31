@@ -22,7 +22,17 @@ def main():
     public = serialization.load_der_public_key(sp.check_output(base+['cat','files/device.der']))
     if not isinstance(public, rsa.RSAPublicKey) or public.key_size != 2048:
         raise SystemExit('Invalid device key')
-    profile = relay_profiles.connection('joker-blue','UDP')
+    name = sys.argv[1] if len(sys.argv)>1 else 'joker-blue'
+    if name == 'joker':
+        import config_keys
+        folder = Path(os.environ['LOCALAPPDATA'])/'LinkFusion'/'joker'
+        profile = dict(name=name, server=config_keys.read_key(folder/'server.txt').strip(),
+                       user='linkfusion', ssh_port=22, udp_port=19052, launcher='restricted',
+                       keys={k:config_keys.read_key(folder/k) for k in ('known_hosts','udp_key')})
+    elif name == 'joker-blue':
+        profile = relay_profiles.connection(name,'UDP')
+    else:
+        raise SystemExit('Unknown profile')
     fields = ('name','server','launcher','user','ssh_port','udp_port')
     only_udp = {k:profile[k] for k in fields}
     only_udp['keys'] = {k:profile['keys'][k] for k in ('known_hosts','udp_key')}
@@ -34,7 +44,7 @@ def main():
             "'umask 077; base64 -d > files/profile.tmp'"],input=base64.b64encode(blob)+b'\n',check=True)
     if sp.check_output(base+['cat','files/profile.tmp']) != blob:
         raise SystemExit('Incomplete encrypted transfer')
-    sp.run(['adb','shell','run-as','io.linkfusion','mv','files/profile.tmp','files/joker-blue.enc'],check=True)
+    sp.run(['adb','shell','run-as','io.linkfusion','mv','files/profile.tmp',f'files/{name}.enc'],check=True)
     print('Encrypted profile delivered to private app storage.')
 
 

@@ -114,7 +114,11 @@ final class Socks implements Closeable {
                     }
                 } catch(IOException ignored) {} finally { drop(s); }
             });
-            if(cmd==5) while(!s.isClosed()) bond.send(id,datagram(in));
+            if(cmd==5) while(!s.isClosed()) {
+                byte[] packet=datagram(in);
+                if(bond.gaming && Game.eligible(packet)) bond.game.send(id,packet);
+                else bond.send(id,packet);
+            }
             else {
                 byte[] b=new byte[16384];
                 int n;

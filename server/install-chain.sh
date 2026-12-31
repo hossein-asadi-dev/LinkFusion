@@ -11,7 +11,7 @@ if [ ! -e /etc/linkfusion-chain/iran-ipv4.txt ]; then
     install -m640 -g linkfusion server/iran-ipv4.txt /etc/linkfusion-chain/
 fi
 install -m644 client/udp.py client/dual.py client/relay_profiles.py client/config_keys.py \
-    client/full_transport.py server/chain.py /opt/linkfusion-chain/
+    client/full_transport.py client/game.py server/chain.py /opt/linkfusion-chain/
 install -m644 server/route_admin.py server/split_dns.py tools/iran_routes.py /opt/linkfusion-chain/
 install -m644 server/linkfusion-iran.service server/linkfusion-iran.timer server/linkfusion-chain@.service /etc/systemd/system/
 systemctl daemon-reload
