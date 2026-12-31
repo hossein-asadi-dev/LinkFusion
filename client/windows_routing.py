@@ -222,7 +222,7 @@ class Routing:
             data.extend(part)
         return bytes(data)
 
-    def monitor(self, failed):
+    def monitor(self, failed, heartbeat_only=False):
         errors = 0
         try:
             next_check = time.monotonic()+3
@@ -237,6 +237,8 @@ class Routing:
                         self.exchange(b'S')
                     else:
                         channel.sendall(b'.')
+                if heartbeat_only:
+                    continue
                 if self.sharing and self.sharing.isdigit() and time.monotonic() < next_check:
                     continue
                 errors = 0 if self.healthy() else errors+1

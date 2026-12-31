@@ -310,6 +310,17 @@ for trial in (True,False):
  assert testnote['text'].startswith('Trying')==trial
  assert testnote['text'].endswith('Upload  Ethernet 2 + Wi-Fi')
  assert values[0]['text']=='0.00' and combined_fields[0]['text'].endswith('10.34 Mbps')
+proc.guarded=True
+events.put((proc,proc.caption,b'retry 1 3'))
+tick()
+assert not ready and 'Reconnecting' in badge['text'] and '3s' in status['text']
+assert 'Kill Switch' in status['text'] and not proc.auto_select
+events.put((proc,proc.caption,b'ready'))
+tick()
+assert ready and not test_run and badge['text'].endswith('Connected')
+proc.guarded=False
+events.put((proc,proc.caption,json.dumps(data).encode()))
+tick()
 assert ping_note['text']=='Wi-Fi'
 root.deiconify()
 root.update()
@@ -334,10 +345,10 @@ events.put((proc,proc.caption,b'selection 2 calibrated {"down":[1],"up":[1,2]}')
 tick()
 wait_for(lambda:test_run is None)
 assert testnote['text'].endswith('Upload  Ethernet 2 + Wi-Fi')
-assert proc.stdin.getvalue()==b'TZYNTZY'
+assert proc.stdin.getvalue()==b'TZYYNTZY'
 speed_test(auto=True)
 speed_test()
-assert proc.stdin.getvalue()==b'TZYNTZYNTXY'
+assert proc.stdin.getvalue()==b'TZYYNTZYNTXY'
 def partial(cancel,emit):
  emit('result',(0,1.23))
  emit('error','Upload timed out')

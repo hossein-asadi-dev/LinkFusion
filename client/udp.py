@@ -377,7 +377,7 @@ async def run():
    devices=None
   else:
    import network_tasks
-   ips=[ip for ip in sys.argv[1:] if ip not in ('--control','--tun','--full','--kill-switch')]
+   ips=[ip for ip in sys.argv[1:] if ip not in ('--control','--tun','--full','--kill-switch','--shared-listener')]
    devices=network_tasks.interfaces()
    from usage import Usage
    usage=Usage([devices[ip][1] for ip in ips],'UDP')
@@ -452,7 +452,11 @@ async def session(n,key,proc,ips,devices,auth=None):
  m.allowed=eligible
  q=a.Queue(128)
  route=None
- if not server and '--tun' in sys.argv:
+ shared=None
+ if controlled and '--shared-listener' in sys.argv:
+  from reconnect import read_exact
+  shared=socket.fromshare(read_exact(int.from_bytes(read_exact(2),'big')))
+ elif not server and '--tun' in sys.argv:
   import windows_routing
   route=windows_routing.Routing('--full' in sys.argv,'--kill-switch' in sys.argv)
  if controlled:
@@ -513,6 +517,9 @@ async def session(n,key,proc,ips,devices,auth=None):
  if not server:
   if linux_client:
    listener=await a.start_unix_server(m.client,os.environ['LINKFUSION_UPSTREAM_SOCKET'])
+  elif shared:
+   from reconnect import start_listener
+   listener=start_listener(shared,m.client)
   else:
    listener=await a.start_server(m.client,'127.0.0.1',int(os.getenv('LINKFUSION_PROXY_PORT','18765')))
   async def announce():

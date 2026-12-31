@@ -660,13 +660,13 @@ def start():
  if tun and full_tunnel.get():args.append('--full')
  if tun and kill_switch.get():args.append('--kill-switch')
  if dup:args.append('--protect')
- script={'MPTCP':'mptcp.py','UDP':'udp.py','SSH':'dual.py'}[mode.get()]
+ script='reconnect.py'
  status.config(text='Starting tunnel…  Approve Windows UAC when prompted.' if tun else 'Starting local proxy…')
  env=dict(os.environ,LINKFUSION_USAGE_SESSION=uuid.uuid4().hex,LINKFUSION_RELAY=selected['name'],LINKFUSION_SPEED_TEST=backend,
           LINKFUSION_SESSION_BENCH='1' if direct or backend=='Relay' else '0')
  key_temp=tempfile.TemporaryDirectory(prefix='lf-session-')
  env['LINKFUSION_KEY_TEMP']=key_temp.name
- try:proc=sp.Popen([str(pathlib.Path(sys.executable).with_name('python.exe')),str(pathlib.Path(__file__).with_name(script)),*args,*links],env=env,stdout=sp.PIPE,stderr=sp.DEVNULL,stdin=sp.PIPE,creationflags=sp.CREATE_NO_WINDOW)
+ try:proc=sp.Popen([str(pathlib.Path(sys.executable).with_name('python.exe')),str(pathlib.Path(__file__).with_name(script)),mode.get(),*args,*links],env=env,stdout=sp.PIPE,stderr=sp.DEVNULL,stdin=sp.PIPE,creationflags=sp.CREATE_NO_WINDOW)
  except OSError as error:
   key_temp.cleanup()
   status.config(text=f'Cannot start tunnel: {error}')
@@ -696,6 +696,25 @@ def tick():
  while not events.empty():
   p,name,line=events.get()
   if p is not proc:continue
+  if line.startswith(b'retry '):
+   _,attempt,seconds=line.decode().split()
+   if ready:
+    ready=False
+    finish_comparison('Connection lost. Results are partial.')
+    if test_run:end_test('Canceled on connection loss',cancel=True)
+    p.auto_select=False
+    p.adaptive_enabled=False
+    for ip in active:
+     if tree.exists(ip):
+      tree.set(ip,'state','Retrying')
+      for col in ('down','up','ping'):tree.set(ip,col,'-')
+    tree.redraw()
+    for val in values:val.config(text='-')
+   badge.config(text='Reconnecting',fg=ui.GOLD,bg=ui.PANEL)
+   wait=f'in {seconds}s' if seconds!='0' else 'now'
+   guard='   |   Kill Switch on' if p.guarded else ''
+   status.config(text=f'Reconnecting {wait}   |   Attempt {attempt}{guard}   |   Disconnect to cancel')
+   continue
   if line.startswith(b'hotspot-devices '):
    try:sharing.devices(json.loads(line.split(b' ',1)[1]))
    except (ValueError,TypeError,KeyError):sharing.devices({})
