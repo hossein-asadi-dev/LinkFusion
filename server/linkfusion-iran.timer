@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Joker-Blue Iranian IPv4 route update
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

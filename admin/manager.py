@@ -17,6 +17,7 @@ import issue_access
 import network_tasks
 import relay_profiles as profiles
 
+ROUTES = '/opt/linkfusion/venv/bin/python -IB /opt/linkfusion-chain/route_admin.py'
 COMMAND = 'python3 -IB /opt/linkfusion/relay_admin.py'
 
 
@@ -82,10 +83,13 @@ class Manager:
         self.identity = Path(cfg['identity'])
         self.adapter = cfg['adapter']
 
-    def request(self, payload):
+    def routes(self, payload):
+        return self.request(payload, routing=True)
+
+    def request(self, payload, *, routing=False):
         # The command is constant. User input and public grants travel only on stdin.
         body = json.dumps(payload).encode()
-        if len(body) > 32768:
+        if len(body) > (1048576 if routing else 32768):
             raise ValueError('Request too large')
         proxy = bound_proxy(self.adapter) if self.adapter else None
         auth = dict(keys=dict(known_hosts=self.source['keys']['known_hosts'],
@@ -96,7 +100,9 @@ class Manager:
             args += ['-oConnectTimeout=8', '-oClearAllForwardings=yes']
             if proxy:
                 args.extend(['-o', proxy])
-            args += ['root@'+self.source['server'], COMMAND]
+            args += ['root@'+self.source['server'], ROUTES if routing else COMMAND]
+            if routing:
+                return route_request(args, body)
             try:
                 result = sp.run(args, input=body, capture_output=True,
                                 creationflags=sp.CREATE_NO_WINDOW, timeout=22)
@@ -160,6 +166,33 @@ class Manager:
         target = folder/(name+'.linkfusion.json')
         profiles.write_json(target, config, replace=False)
         return target
+
+
+def route_request(args, body):
+    if len(body) > 1048576:
+        raise ValueError('Request exceeds 1 MiB')
+    try:
+        proc = sp.run(args, input=body, capture_output=True,
+                      creationflags=sp.CREATE_NO_WINDOW, timeout=50)
+    except sp.TimeoutExpired:
+        raise ValueError('SSH timeout. Refresh before retrying.') from None
+    try:
+        reply = json.loads(proc.stdout)
+    except ValueError:
+        raise ValueError('Check SSH connectivity and the Joker-Blue admin installation.') from None
+    if proc.returncode or 'error' in reply:
+        raise ValueError(reply.get('error', 'Routing command failed'))
+    return reply
+
+
+class JokerRoutes:
+    # Explicit admin-only launcher for installations without a user-management vault.
+    def routes(self, payload):
+        args = [str(Path(os.environ['SystemRoot'])/'System32/OpenSSH/ssh.exe'),
+                '-T', '-oIgnoreUnknown=ListenAddress', '-oBatchMode=yes',
+                '-oStrictHostKeyChecking=yes', '-oClearAllForwardings=yes',
+                '-oConnectTimeout=8', 'joker-root', ROUTES]
+        return route_request(args, json.dumps(payload).encode())
 
 
 if __name__ == '__main__':

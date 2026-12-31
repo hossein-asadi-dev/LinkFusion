@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh Joker-Blue Iranian IPv4 routes from RIPEstat
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/linkfusion/venv/bin/python -IB /opt/linkfusion-chain/route_admin.py --update
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/linkfusion-chain /run
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=90

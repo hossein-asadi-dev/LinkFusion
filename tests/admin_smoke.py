@@ -26,6 +26,32 @@ try:
     screen = panel.Panel(root, fixture.app)
     settle()
     assert screen.buttons['Revoke']['state'] == 'disabled'
+    from test_route_admin import RoutingTests, routes
+    fixture_routes = RoutingTests()
+    fixture_routes.setUp()
+    fixture.addCleanup(fixture_routes.doCleanups)
+    fixture.app.routes = lambda payload: routes.handle(payload, fixture_routes.path)
+    def wait_routes():
+        deadline = time.monotonic()+5
+        while dialog.busy:
+            root.update()
+            time.sleep(.02)
+            assert time.monotonic() < deadline
+    dialog = panel.Routing(root, fixture.app)
+    wait_routes()
+    assert dialog.version and dialog.iran.get("1.0", "end").strip()=="185.147.179.0/24"
+    draft = fixture.root/"import.txt"
+    draft.write_text("1.1.1.1")
+    with patch.object(panel.filedialog, "askopenfilename", return_value=str(draft)):
+        dialog.load()
+    dialog.run("save")
+    wait_routes()
+    assert dialog.content()=="1.1.1.1/32", dialog.status["text"]
+    dialog.manual.delete("1.0", "end")
+    dialog.run("save")
+    wait_routes()
+    assert not dialog.original
+    dialog.close()
     screen.add.invoke()
     editor = screen.editor
     assert editor.links.get() == '8'

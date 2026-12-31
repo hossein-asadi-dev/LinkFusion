@@ -104,6 +104,130 @@ class Editor(tk.Toplevel):
         self.panel.run('edit' if self.row else 'add', self.row, user=user, **args)
 
 
+class Routing(tk.Toplevel):
+    def __init__(self, parent, client):
+        super().__init__(parent, bg=BG, padx=18, pady=14)
+        self.title('LinkFusion Admin | Joker-Blue routing')
+        self.client, self.busy, self.version = client, False, None
+        self.original = ''
+        self.results = queue.Queue()
+        self.protocol('WM_DELETE_WINDOW', self.close)
+        self.transient(parent)
+        self.grab_set()
+        label(self, 'Joker-Blue   /   Direct IPv4 routes', MINT, 15, True).pack(anchor='w')
+        self.stats = label(self, 'Loading…', SKY)
+        self.stats.pack(anchor='w', pady=6)
+        label(self, 'Matching destinations exit via Joker. Other destinations go to Blue. Edit one IPv4 or CIDR per line.', DIM).pack(anchor='w')
+        panes = tk.Frame(self, bg=BG)
+        panes.pack(fill='both', expand=True, pady=10)
+        from tkinter.scrolledtext import ScrolledText
+        for key, title in [('manual', 'Manual  ·  Delete lines to remove'), ('iran', 'Iran  ·  RIPEstat  ·  read only')]:
+            pane = tk.Frame(panes, bg=CARD, padx=9, pady=7)
+            pane.pack(side='left', fill='both', expand=True, padx=3)
+            label(pane, title, TEXT, 10, True).pack(anchor='w')
+            text = ScrolledText(pane, wrap='none', height=13, width=40, font=('Consolas', 10),
+                                bg=BG, fg=TEXT, insertbackground=MINT, relief='flat', undo=True)
+            text.pack(fill='both', expand=True, pady=6)
+            setattr(self, key, text)
+        self.iran.config(state='disabled')
+        bar = tk.Frame(self, bg=BG)
+        bar.pack(fill='x')
+        self.actions = []
+        for title, action in [('Save manual routes', lambda: self.run('save')),
+                              ('Import TXT', self.load), ('Refresh', lambda: self.run('list')),
+                              ('Update Iran now', lambda: self.run('update'))]:
+            item = button(bar, title, action, MINT if not self.actions else CARD, BG if not self.actions else TEXT)
+            item.pack(side='left', padx=3)
+            self.actions.append(item)
+        test = tk.Frame(self, bg=BG)
+        test.pack(fill='x', pady=(14, 6))
+        label(test, 'Saved policy  /  IP or domain', DIM).pack(side='left')
+        self.host = ttk.Entry(test, width=32)
+        self.host.pack(side='left', padx=10, expand=True, fill='x')
+        self.host.bind('<Return>', lambda e: self.run('test'))
+        self.actions.append(button(test, 'Check route', lambda: self.run('test'), SKY, BG))
+        self.actions[-1].pack(side='right')
+        self.status = label(self, '', MINT)
+        self.status.config(wraplength=730, justify='left')
+        self.status.pack(anchor='w')
+        self.run('list')
+
+    def content(self):
+        return self.manual.get('1.0', 'end-1c')
+
+    def discard(self):
+        return self.content() == self.original or messagebox.askyesno(
+            'Unsaved routes', 'Discard unsaved manual routes?', parent=self, default='no')
+
+    def close(self):
+        if not self.busy and self.discard():
+            self.destroy()
+
+    def load(self):
+        name = filedialog.askopenfilename(parent=self, filetypes=[('Route list', '*.txt'), ('All files', '*')])
+        if name:
+            try:
+                if Path(name).stat().st_size > 512 * 1024:
+                    raise ValueError('File exceeds 512 KiB')
+                self.manual.insert('end', '\n' + Path(name).read_text(encoding='utf-8-sig'))
+                self.status.config(text='Imported into draft. Review and save to apply.', fg=GOLD)
+            except (OSError, ValueError) as exc:
+                self.status.config(text=str(exc), fg=RED)
+
+    def run(self, action):
+        if self.busy or (action == 'list' and not self.discard()):
+            return
+        payload = dict(action=action)
+        if action == 'save':
+            payload.update(text=self.content(), version=self.version)
+        if action == 'test':
+            payload.update(host=self.host.get())
+        self.busy = True
+        self.manual.config(state='disabled')
+        for widget in self.actions:
+            widget.config(state='disabled')
+        self.status.config(text='Contacting Joker…', fg=DIM)
+        def worker():
+            try:
+                result = self.client.routes(payload)
+            except Exception as exc:
+                result = exc
+            self.results.put((action, result))
+        threading.Thread(target=worker, daemon=True).start()
+        self.after(80, self.poll)
+
+    def poll(self):
+        try:
+            action, row = self.results.get_nowait()
+        except queue.Empty:
+            self.after(80, self.poll)
+            return
+        self.busy = False
+        self.manual.config(state='normal')
+        if isinstance(row, Exception):
+            self.status.config(text=str(row), fg=RED)
+        else:
+            if action in ('list', 'save'):
+                self.version = row['version']
+                self.original = '\n'.join(row['manual'])
+                self.manual.delete('1.0', 'end')
+                self.manual.insert('1.0', self.original)
+                self.manual.edit_reset()
+            self.iran.config(state='normal')
+            self.iran.delete('1.0', 'end')
+            self.iran.insert('1.0', '\n'.join(row['iran']))
+            self.iran.config(state='disabled')
+            daily = 'On' if row.get('daily') else 'Off'
+            self.stats.config(text=f"Daily update {daily}   ·   Manual {len(row['manual'])}  ·  {row['saved']}     Iran {len(row['iran'])}  ·  {row['updated']}     Merged {row['effective']}")
+            self.status.config(text=row['result'] or 'Saved policy loaded. Route checks do not connect to the target.', fg=MINT)
+        for widget in self.actions:
+            widget.config(state='normal' if self.version or widget['text']=='Refresh' else 'disabled')
+        if not self.version:
+            self.manual.config(state='disabled')
+
+
+
+
 class Panel:
     def __init__(self, root, client):
         self.root, self.client = root, client
@@ -126,6 +250,8 @@ class Panel:
         tk.Label(head, image=self.logo, bg=BG).pack(side='left', padx=(0, 10))
         label(head, 'LinkFusion', TEXT, 16, True).pack(side='left')
         label(head, ' /  Admin', MINT, 14).pack(side='left')
+        self.routing = button(head, 'Routing', lambda: Routing(root, client), SKY, BG)
+        self.routing.pack(side='right', padx=(10, 0))
         self.add = button(head, '+  Add user', lambda: self.open_editor(None), MINT, BG)
         self.add.pack(side='right')
         self.refresh = button(head, 'Refresh', lambda: self.run('list'))
@@ -328,7 +454,14 @@ if __name__ == '__main__':
     root = tk.Tk()
     root.withdraw()
     try:
-        Panel(root, manager.Manager())
+        if (manager.vault()/'settings.json').exists():
+            Panel(root, manager.Manager())
+        else:
+            root.title('LinkFusion | Admin')
+            root.configure(bg=BG, padx=24, pady=20)
+            label(root, 'Joker-Blue  /  Admin', MINT, 15, True).pack(anchor='w')
+            label(root, 'User management is not configured. Routing uses the local joker-root SSH alias.', DIM).pack(pady=12)
+            button(root, 'Open routing', lambda: Routing(root, manager.JokerRoutes()), MINT, BG).pack(anchor='w')
     except (OSError, ValueError) as exc:
         messagebox.showerror('LinkFusion Admin', 'Check the local administrator setup.\n'+str(exc), parent=root)
     else:

@@ -92,7 +92,11 @@ does not guarantee physical location or domestic billing.
 
 Run `python tools/iran_routes.py server/iran-ipv4.txt` to refresh from
 RIPEstat, review the diff, then install the reviewed file on the entry.
-The installer preserves existing lists. There is no automatic refresh.
+The installer preserves existing lists. On Joker-Blue, LinkFusion Admin
+can edit manual routes and refresh the dedicated Iran file separately.
+Enable the optional daily check with `systemctl enable --now linkfusion-iran.timer`.
+The updater rejects changes in total address count above 10% for manual review.
+The routing preview evaluates the saved policy and does not verify connectivity.
 
 ## Local checks
 
