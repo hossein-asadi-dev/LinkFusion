@@ -2,7 +2,7 @@
 
 LinkFusion combines independent internet connections on Windows through a Linux relay. It chooses download and upload paths separately. **Adaptive links** can change those choices during a transfer without reconnecting.
 
-**You need a personal config from a relay operator.** No relay access is bundled. To host your own, follow the [Linux server guide](docs/server.md).
+**You need a personal config from a relay operator.** No relay access is bundled. To host your own, follow the [Linux server guide](docs/server.md). For an optional second UDP relay, see [Chained profiles](docs/chain.md).
 
 [Quick start](#windows-quick-start) · [Routing](#choose-what-goes-through-the-relay) · [Speed tests](#compare-your-links) · [Guides](#guides)
 

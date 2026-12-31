@@ -1,5 +1,7 @@
 import asyncio as a, sys, os, struct, secrets, socket, ipaddress, pathlib, subprocess, time
 server=sys.platform!='win32'
+upstream_socket=None
+direct_routes=None
 streams={}
 BASIC_STREAM_LIMIT=64
 FULL_STREAM_LIMIT=256
@@ -117,10 +119,54 @@ def permitted_destination(ip):
  local=ssh[2] if len(ssh)==4 else None
  return address.is_global and not address.is_multicast and str(address) not in (os.getenv('LINKFUSION_SERVER'),local)
 
+async def via_upstream(path,host,port):
+ r,w=await a.open_unix_connection(path)
+ try:
+  w.write(f'CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n'.encode('ascii'))
+  await w.drain()
+  reply=await r.readuntil(b'\r\n\r\n')
+  if reply.split(b'\r\n',1)[0].split()[:2]!=[b'HTTP/1.1',b'200']:
+   raise ConnectionError('Upstream refused CONNECT')
+  return r,w
+ except BaseException:
+  w.close()
+  raise
+
+async def chain_target(host,port,literal):
+ if direct_routes is not None:
+  direct_routes.refresh()
+  if literal is not None:
+   if direct_routes(literal):return str(literal)
+  elif direct_routes.starts:
+   try:
+    answers=await a.wait_for(a.get_running_loop().getaddrinfo(
+     host,port,family=socket.AF_INET,type=socket.SOCK_STREAM),2)
+   except (OSError,a.TimeoutError):
+    return None
+   direct_routes.refresh()
+   for answer in answers:
+    ip=answer[4][0]
+    if permitted_destination(ip) and direct_routes(ipaddress.IPv4Address(ip)):
+     return ip
+ return None
+
 async def connect(i,host,port):
  try:
+  if upstream_socket is not None and extended:raise ValueError('Chaining requires proxy mode')
   bench=os.getenv('LINKFUSION_BENCH')=='1' and host=='127.0.0.1' and port==19841
-  if extended and not bench:
+  if upstream_socket is not None:
+   if bench or port not in (80,443):raise ValueError()
+   if not host.isascii() or len(host)>=254 or not host.replace('.','').replace('-','').isalnum():raise ValueError()
+   # Pin direct connections to a checked IP. Other names resolve at the exit.
+   try:literal=ipaddress.IPv4Address(host)
+   except ValueError:literal=None
+   if literal and not permitted_destination(str(literal)):raise ValueError()
+   target=await chain_target(host,port,literal)
+   if target is not None:
+    r,w=await a.wait_for(a.open_connection(target,port),12)
+   else:
+    r,w=await a.wait_for(via_upstream(upstream_socket,host,port),15)
+  elif extended and not bench:
    if len(streams)>=FULL_STREAM_LIMIT:raise ValueError()
    if host==ft.UOT:return await datagrams(i)
    ip,port=await ft.destination(host,port,socket.SOCK_STREAM,excluded)
@@ -129,7 +175,8 @@ async def connect(i,host,port):
    results=await a.get_running_loop().getaddrinfo(host,port,family=socket.AF_INET,type=socket.SOCK_STREAM)
    ip=results[0][4][0]
    if not bench and not permitted_destination(ip): raise ValueError()
-  r,w=await a.wait_for(a.open_connection(ip,port),12)
+  if upstream_socket is None:
+   r,w=await a.wait_for(a.open_connection(ip,port),12)
  except Exception:
   await send(i,b'')
   return

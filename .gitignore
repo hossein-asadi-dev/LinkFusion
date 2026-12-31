@@ -37,6 +37,7 @@ known_hosts
 *.yml
 *.txt
 !requirements.txt
+!/server/iran-ipv4.txt
 *.env.*
 !/server/service.env.example
 .ssh/

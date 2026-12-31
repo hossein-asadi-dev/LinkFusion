@@ -2,13 +2,18 @@ import asyncio as a, sys, os, socket, secrets, struct, time
 from pathlib import Path
 import dual as m
 server=m.server
+linux_client=not server and sys.platform=='linux'
 meter=None
 if server:
  udp_port=int(os.getenv('LINKFUSION_UDP_PORT','42002'))
 else:
  import config_keys, relay_profiles
- profile=os.environ['LINKFUSION_RELAY']
- settings=relay_profiles.connection(profile,'UDP')
+ if linux_client:
+  settings=relay_profiles.decode_config(relay_profiles.read_object(Path(os.environ['LINKFUSION_UPSTREAM_PROFILE'])))
+  if 'UDP' not in relay_profiles.modes(settings):raise ValueError('Upstream requires UDP credentials')
+ else:
+  profile=os.environ['LINKFUSION_RELAY']
+  settings=relay_profiles.connection(profile,'UDP')
  address,udp_port=settings['server'],settings['udp_port']
 controlled=not server and '--control' in sys.argv
 selected=()
@@ -82,7 +87,7 @@ class RetryWindow:
    if packet:send(packet)
   if not self.queue:self.next_retry=now+.28*self.rounds
 
-if not server:sys.path.insert(0,str(Path(os.environ['LOCALAPPDATA'])/'LinkFusionRuntime'/'deps'))
+if not server and not linux_client:sys.path.insert(0,str(Path(os.environ['LOCALAPPDATA'])/'LinkFusionRuntime'/'deps'))
 from kcp import KCP
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.exceptions import InvalidTag
@@ -359,20 +364,28 @@ async def run():
    print('LIMIT',meter.max_links,flush=True)
    return
  else:
-  ips=[ip for ip in sys.argv[1:] if ip not in ('--control','--tun','--full','--kill-switch')];n=len(ips)
+  if linux_client:
+   ips=['0.0.0.0']
+   devices=None
+  else:
+   import network_tasks
+   ips=[ip for ip in sys.argv[1:] if ip not in ('--control','--tun','--full','--kill-switch')]
+   devices=network_tasks.interfaces()
+  n=len(ips)
   key=secrets.token_bytes(64)
-  import network_tasks
   from contextlib import ExitStack
-  devices=network_tasks.interfaces()
   with ExitStack() as auth:
    directory=auth.enter_context(config_keys.temporary_keys(settings,config_keys.SSH))
    ssh=relay_profiles.ssh_args(settings,directory)
    ssh.append('-oServerAliveInterval=15')
-   helper=Path(__file__).with_name('relay_ssh.py').resolve().as_posix()
-   ssh.extend(['-o',f'ProxyCommand="{Path(sys.executable).as_posix()}" -B "{helper}" {devices[ips[0]][0]} {ips[0]} %h %p'])
+   if linux_client:
+    ssh.append('-oConnectTimeout=10')
+   else:
+    helper=Path(__file__).with_name('relay_ssh.py').resolve().as_posix()
+    ssh.extend(['-o',f'ProxyCommand="{Path(sys.executable).as_posix()}" -B "{helper}" {devices[ips[0]][0]} {ips[0]} %h %p'])
    command=relay_profiles.udp_command(settings,n,os.getenv('LINKFUSION_SESSION_BENCH')=='1')
    ssh.extend([settings['user']+'@'+address,command])
-   proc=await a.create_subprocess_exec(*ssh,stdin=-1,stdout=-1,creationflags=0x08000000)
+   proc=await a.create_subprocess_exec(*ssh,stdin=-1,stdout=-1,creationflags=0 if linux_client else 0x08000000)
    try:
     await session(n,key,proc,ips,devices,auth)
    finally:
@@ -409,7 +422,7 @@ async def session(n,key,proc,ips,devices,auth=None):
   if server and j:p.t=paths[0].t;continue
   s=socket.socket(2,2)
   s.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,2097152)
-  if not server:s.setsockopt(socket.IPPROTO_IP,31,struct.pack('!I',devices[ips[j]][0]))
+  if not server and not linux_client:s.setsockopt(socket.IPPROTO_IP,31,struct.pack('!I',devices[ips[j]][0]))
   s.bind(('',udp_port) if server else (ips[j],0))
   p.t,_=await loop.create_datagram_endpoint(Receiver,sock=s)
   if not server:
@@ -487,7 +500,10 @@ async def session(n,key,proc,ips,devices,auth=None):
   main=a.current_task()
   threading.Thread(target=commands,daemon=True).start()
  if not server:
-  listener=await a.start_server(m.client,'127.0.0.1',int(os.getenv('LINKFUSION_PROXY_PORT','18765')))
+  if linux_client:
+   listener=await a.start_unix_server(m.client,os.environ['LINKFUSION_UPSTREAM_SOCKET'])
+  else:
+   listener=await a.start_server(m.client,'127.0.0.1',int(os.getenv('LINKFUSION_PROXY_PORT','18765')))
   async def announce():
    if route:
     try:
@@ -514,7 +530,12 @@ async def session(n,key,proc,ips,devices,auth=None):
   main=a.current_task()
   guard=a.create_task(control())
  tasks=[timer,m.dispatch(q),*(m.receive(p.r,q,state) for p,state in zip(paths,m.paths))]
- if not server:tasks.extend([announce(),report() if controlled else m.monitor()])
+ if linux_client:
+  async def watch_ssh():
+   await proc.wait()
+   raise ConnectionError('Upstream SSH closed')
+  tasks.extend([announce(),watch_ssh()])
+ elif not server:tasks.extend([announce(),report() if controlled else m.monitor()])
  async def stop_on_bye():
   await session_stop.wait()
   main.cancel()
