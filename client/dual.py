@@ -2,6 +2,7 @@ import asyncio as a, sys, os, struct, secrets, socket, ipaddress, pathlib, subpr
 server=sys.platform!='win32'
 upstream_socket=None
 direct_routes=None
+stream_ingest=False
 streams={}
 BASIC_STREAM_LIMIT=64
 FULL_STREAM_LIMIT=256
@@ -97,16 +98,23 @@ async def relay(i,r,w):
   w.close()
   await send(i,b'')
 
-extended=server and os.getenv('LINKFUSION_FULL')=='1'
-if extended:
+extended=False
+def enable_full():
+ global extended,ft,excluded
  import full_transport as ft
  excluded=ft.local_addresses() | {os.getenv('LINKFUSION_SERVER')}
+ extended=True
+
+if server and os.getenv('LINKFUSION_FULL')=='1':enable_full()
 
 async def datagrams(i):
  stream=streams[i]=ft.DatagramStream()
  try:
   await send(i,b'OK')
-  await stream.serve(lambda packet:send(i,packet),excluded)
+  upstream=None
+  if upstream_socket is not None:
+   upstream=lambda:via_upstream(upstream_socket,ft.UOT,0)
+  await stream.serve(lambda packet:send(i,packet),excluded,upstream,direct_routes)
  except (OSError,ValueError,a.IncompleteReadError,TimeoutError):pass
  finally:
   streams.pop(i,None)
@@ -152,17 +160,25 @@ async def chain_target(host,port,literal):
 
 async def connect(i,host,port):
  try:
-  if upstream_socket is not None and extended:raise ValueError('Chaining requires proxy mode')
   bench=os.getenv('LINKFUSION_BENCH')=='1' and host=='127.0.0.1' and port==19841
   if upstream_socket is not None:
-   if bench or port not in (80,443):raise ValueError()
-   if not host.isascii() or len(host)>=254 or not host.replace('.','').replace('-','').isalnum():raise ValueError()
+   if extended:
+    if len(streams)>=FULL_STREAM_LIMIT:raise ValueError()
+    if host==ft.UOT:return await datagrams(i)
+   if bench or not 1<=port<=65535 or (not extended and port not in (80,443)):raise ValueError()
    # Pin direct connections to a checked IP. Other names resolve at the exit.
-   try:literal=ipaddress.IPv4Address(host)
-   except ValueError:literal=None
-   if literal and not permitted_destination(str(literal)):raise ValueError()
-   target=await chain_target(host,port,literal)
-   if target is not None:
+   try:literal=ipaddress.ip_address(host)
+   except ValueError:
+    literal=None
+    if not host.isascii() or len(host)>=254 or not host.replace('.','').replace('-','').isalnum():raise ValueError()
+   if literal is not None:
+    if extended:
+     if '%' in host or not ft.public(host,excluded):raise ValueError()
+    elif literal.version!=4 or not permitted_destination(host):raise ValueError()
+   if stream_ingest and host=='stream.linkfusion.invalid' and port==443:
+    r,w=await a.wait_for(a.open_connection('127.0.0.1',19440),3)
+   elif (target:=await chain_target(host,port,literal)) is not None:
+    if extended and not ft.public(target,excluded):raise ValueError()
     r,w=await a.wait_for(a.open_connection(target,port),12)
    else:
     r,w=await a.wait_for(via_upstream(upstream_socket,host,port),15)

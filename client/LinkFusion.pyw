@@ -11,6 +11,7 @@ from selection import probe_mb
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 import relay_profiles as profiles
+from preferences import Preferences
 from profile_editor import ProfileEditor, TextImport, installed, passphrase, activation_file
 from link_report import LinkReport
 import subprocess as sp,sys,pathlib,threading,queue,json,collections
@@ -54,6 +55,18 @@ label(linksbar,'Network links',white,13,True).pack(side='left')
 info=label(linksbar,'Scanning…',muted,9);info.pack(side='left',padx=12)
 checks=root.check_icons[:2]
 tree=workspace.tree=link_table(panel)
+prefs=Preferences()
+restoring=False
+def save_choices(*_):
+ if restoring or not relay.get() or not supported:return
+ try:
+  prefs.save('relay:'+relay.get().lower(),{key:var.get() for key,var in controls.items()})
+ except OSError as error:status.config(text=f'Cannot save preferences: {error}')
+def remember_links(*_):
+ try:
+  prefs.remember_links([tree.set(ip,'link') for ip in tree.get_children()],
+                       {tree.set(ip,'link') for ip in tree.selection()})
+ except OSError as error:status.config(text=f'Cannot save adapters: {error}')
 testpanel=tk.Frame(panel,bg=card,padx=12,pady=5)
 testpanel.pack(fill='x',pady=(1,10))
 def sync_links(*_):
@@ -80,6 +93,7 @@ def toggle(e):
 tree.bind('<Button-1>',toggle)
 tree.bind('<space>',toggle)
 tree.bind('<<TreeviewSelect>>',sync_links,add='+')
+tree.bind('<<TreeviewSelect>>',remember_links,add='+')
 auto_select=tk.BooleanVar(value=True)
 adaptive=tk.BooleanVar(value=True)
 relay_session=tk.BooleanVar(value=False)
@@ -221,6 +235,8 @@ profile_menu.add_command(label='Export encrypted config…',command=lambda:expor
 profile_menu.add_command(label='Export template without keys…',command=lambda:export_profile('template'))
 full_tunnel=tk.BooleanVar(value=False)
 kill_switch=tk.BooleanVar(value=False)
+controls=dict(mode=mode,auto_select=auto_select,adaptive=adaptive,relay_session=relay_session,
+              whole=whole,full_tunnel=full_tunnel,kill_switch=kill_switch,protect=protect)
 route_bar=settings_row('Routing')
 routing=option(route_bar,'Route Windows traffic',whole)
 routing.pack(side='left',padx=(0,10))
@@ -232,7 +248,7 @@ route_note=label(route_bar,'',muted,9)
 route_note.config(anchor='e',justify='right',wraplength=415)
 route_note.pack(side='right')
 def relay_changed(*_):
- global backend,launcher,supported,speed_note,activated
+ global backend,launcher,supported,speed_note,activated,restoring
  try:data=profiles.load(relay.get()) if relay.get() else {}
  except (ValueError,OSError):data={}
  activated='_envelope' in data
@@ -249,9 +265,18 @@ def relay_changed(*_):
   widget.config(state='normal' if transport in supported else 'disabled')
  if activated:
   for action in ('Edit config…','Export encrypted config…'):profile_menu.entryconfigure(action,state='disabled')
- relay_session.set(False)
- preferred='MPTCP' if '--wsl' in sys.argv and backend!='Relay' else 'UDP'
- mode.set(preferred if preferred in supported else supported[0] if supported else '')
+ saved=prefs.get('relay:'+relay.get().lower())
+ restoring=True
+ try:
+  preferred=saved.get('mode','UDP')
+  if '--wsl' in sys.argv and backend!='Relay':preferred='MPTCP'
+  mode.set(preferred if preferred in supported else supported[0] if supported else '')
+  for key,var in controls.items():
+   if key=='mode':continue
+   default=key in ('auto_select','adaptive')
+   value=saved.get(key,default)
+   var.set(value if type(value) is bool else default)
+ finally:restoring=False
  if relay.get():quick_import.pack_forget()
  else:quick_import.pack(side='left',before=protocol_title,padx=(8,0))
  if not data:status.config(text='Choose a config or open Profiles to import or create one.')
@@ -375,7 +400,7 @@ def show_comparison():
   if not comparison_ready():
    testnote.config(text='Connect two UDP adapters or enable Relay test session before connecting.')
    return
-  report_window=LinkReport(root,begin_comparison,cancel_comparison,show_history)
+  report_window=LinkReport(root,begin_comparison,cancel_comparison,show_history,prefs)
  if comparison_ready() and not report_window.running and getattr(report_window,'owner',None) is not proc:
   report_window.prepare(proc.adapters,proc.caption,getattr(proc,'direct',False))
   report_window.owner=proc
@@ -491,7 +516,6 @@ def stop(manual=True):
 jobs=queue.Queue()
 scanning=False
 test_run=None
-discovered=False
 ready=False
 def scan(auto=False):
  global scanning
@@ -504,14 +528,14 @@ def scan(auto=False):
  threading.Thread(target=worker,daemon=True).start()
 
 def apply_scan(auto,found):
- global scanning,discovered
+ global scanning
  scanning=False
  refresh.config(state='normal',text='Refresh')
  if isinstance(found,Exception):
   info.config(text='Scan failed. Previous links kept. Try Refresh again.',fg='#ffce79')
   return
  previous={ip:tree.set(ip,'link') for ip in tree.get_children()}
- chosen={previous[ip] for ip in tree.selection()}
+ remember_links()
  for ip in previous:
   if ip not in found:tree.delete(ip)
  for ip,name in found.items():
@@ -519,8 +543,8 @@ def apply_scan(auto,found):
    tree.set(ip,'link',name)
   else:
    tree.insert('','end',iid=ip,values=(name,ip,'—','—','—','—',chr(8212),chr(8212),chr(8212),chr(8212)))
-   if (not discovered and name.lower()!='neko-tun') or name in chosen:tree.selection_add(ip)
- discovered=discovered or bool(found)
+ tree.selection_set([ip for ip,name in found.items() if prefs.selected(name)])
+ remember_links()
  sync_links()
  if auto and found and not proc:start()
 
@@ -782,6 +806,7 @@ peak.config(textvariable=graph.peak)
 peak.pack(side='right')
 root.minsize(940,535)
 poll_jobs()
+for var in controls.values():var.trace_add('write',save_choices)
 adaptive.trace_add('write',sync_adaptive)
 mode.trace_add('write',refresh_modes)
 whole.trace_add('write',refresh_modes)
@@ -789,7 +814,7 @@ full_tunnel.trace_add('write',refresh_modes)
 kill_switch.trace_add('write',refresh_modes)
 relay.trace_add('write',relay_changed)
 relay_changed()
-root.protocol('WM_DELETE_WINDOW',lambda:(stop(manual=False),root.destroy()))
+root.protocol('WM_DELETE_WINDOW',lambda:(remember_links(),stop(manual=False),root.destroy()))
 if guard_present():status.config(text='Kill Switch active. Choose Disconnect to restore direct Internet.')
 root.after(100,lambda:scan('--connect' in sys.argv))
 tick();root.mainloop()

@@ -12,6 +12,8 @@ sys.path.insert(0, str(ROOT / 'client'))
 sys.path.insert(0, str(ROOT / 'server'))
 import chain
 import dual
+import full_transport as ft
+import struct
 
 
 class RouteTests(unittest.TestCase):
@@ -57,6 +59,53 @@ class RouteTests(unittest.TestCase):
 
 
 class StreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_forward_udp_frames(self):
+        for connected in (False, True):
+            for host in ('1.1.1.1', '2606:4700:4700::1111'):
+                target = ft.encode_peer(host, 53)
+                packet = b'' if connected else ft.encode_peer(host, 53, packet=True)
+                header = bytes([connected]) + target
+                frames = [packet + struct.pack('!H',len(data)) + data for data in (b'a',b'bc')]
+                incoming = asyncio.StreamReader()
+                outgoing = Mock(drain=AsyncMock())
+                upstream = AsyncMock(return_value=(incoming, outgoing))
+                replies = asyncio.Queue()
+                stream = ft.DatagramStream()
+                task = asyncio.create_task(stream.serve(replies.put,set(),upstream))
+                try:
+                    stream.write(header + b''.join(frames))
+                    incoming.feed_data(b''.join(frames))
+                    for frame in frames:
+                        self.assertEqual(await asyncio.wait_for(replies.get(),2),frame)
+                    upstream.assert_awaited_once()
+                    self.assertEqual([x.args[0] for x in outgoing.write.call_args_list],[header,*frames])
+                finally:
+                    stream.close()
+                    await asyncio.gather(task,return_exceptions=True)
+                outgoing.close.assert_called_once()
+
+    async def test_udp_no_direct_fallback(self):
+        upstream = AsyncMock(side_effect=ConnectionRefusedError)
+        with patch.object(ft,'destination',new_callable=AsyncMock) as local:
+            for host,exc in [('1.1.1.1',ConnectionRefusedError),('127.0.0.1',ValueError),('::1',ValueError)]:
+                stream = ft.DatagramStream()
+                stream.write(b'\x01'+ft.encode_peer(host,53)+b'\0\1x')
+                with self.assertRaises(exc):
+                    await stream.serve(AsyncMock(),set(),upstream)
+            local.assert_not_called()
+            upstream.assert_awaited_once()
+
+    async def test_udp_iran_route(self):
+        direct = Mock(return_value=True)
+        upstream = AsyncMock()
+        stream = ft.DatagramStream()
+        stream.write(b'\x01'+ft.encode_peer('185.147.179.11',443)+b'\0\1x')
+        with patch.object(ft,'destination',side_effect=ConnectionRefusedError) as local:
+            with self.assertRaises(ConnectionRefusedError):
+                await stream.serve(AsyncMock(),set(),upstream,direct)
+            local.assert_awaited_once()
+            upstream.assert_not_called()
+
     async def test_split_dns(self):
         routes = Mock(starts=[1], return_value=True)
         with patch.object(dual, 'direct_routes', routes), patch.object(

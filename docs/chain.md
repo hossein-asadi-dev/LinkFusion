@@ -7,9 +7,16 @@ entry checks literal IPv4 addresses. For destinations outside the direct list
 the exit resolves DNS, checks the resolved address and opens TCP
 connections to public IPv4 destinations on ports 80 and 443.
 
+Set `"full_tunnel": true` on the entry route and `LINKFUSION_FULL=1` in
+the dedicated exit launcher to allow public TCP and UDP destinations.
+Reconnect both hops after changing these settings. Full Tunnel sends DNS
+through the chain. IPv6 requires IPv6 connectivity at the exit. Direct
+IPv4 routes apply to TCP connections and UDP peers. If the exit goes down,
+DNS through that exit is unavailable even for names with direct routes.
+
 Use this for a dedicated, trusted operator. It does not implement managed
-per-key quotas, MPTCP, Full Tunnel, arbitrary UDP forwarding or relay
-benchmarks. Use one active entry session per port. Reserve a separate exit
+per-key quotas, MPTCP or relay benchmarks. Use one active entry session
+per port. Reserve a separate exit
 UDP port or instance if direct users also need the exit concurrently.
 
 ## Example with Joker as entry and Blue as exit

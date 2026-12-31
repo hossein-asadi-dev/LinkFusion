@@ -12,8 +12,12 @@ def route(name, directory=Path('/etc/linkfusion-chain')):
     import relay_profiles
     name = relay_profiles.identifier(name)
     config = relay_profiles.read_object(directory / (name + '.json'))
-    if set(config) - {'direct_routes', 'direct_routes_file'} != {'profile', 'protocol', 'fallback_direct', 'udp_port'}:
+    if set(config) - {'direct_routes', 'direct_routes_file', 'stream_ingest', 'full_tunnel'} != {'profile', 'protocol', 'fallback_direct', 'udp_port'}:
         raise ValueError('Invalid route fields')
+    if type(config.get('stream_ingest', False)) is not bool:
+        raise ValueError('Expected boolean stream_ingest')
+    if type(config.get('full_tunnel', False)) is not bool:
+        raise ValueError('Expected boolean full_tunnel')
     if config['protocol'] != 'udp' or config['fallback_direct'] is not False:
         raise ValueError('Only UDP with fallback_direct=false is supported')
     port = config['udp_port']
@@ -76,6 +80,8 @@ class DirectRoutes:
         self.version = version
 
     def __call__(self, address):
+        if address.version != 4:
+            return False
         i = bisect_right(self.starts, int(address)) - 1
         return i >= 0 and int(address) <= self.ends[i]
 
@@ -96,6 +102,11 @@ def main(role, name):
     elif role == 'entry':
         dual.direct_routes = DirectRoutes(profile.parent.parent / (name.lower() + '.json'))
         dual.direct_routes.refresh()
+        import relay_profiles
+        config = relay_profiles.read_object(dual.direct_routes.path)
+        dual.stream_ingest = config.get('stream_ingest') is True
+        if config.get('full_tunnel') is True:
+            dual.enable_full()
         if not dual.direct_routes.starts and not Path(path).is_socket():
             raise ConnectionError('Upstream not ready')
         count = os.environ.get('SSH_ORIGINAL_COMMAND', '')

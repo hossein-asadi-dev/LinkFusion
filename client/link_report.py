@@ -15,12 +15,14 @@ LOAD = 'Adaptive load'
 
 
 class LinkReport(tk.Toplevel):
-    def __init__(self, parent, begin, cancel, show_history):
+    def __init__(self, parent, begin, cancel, show_history, preferences=None):
         super().__init__(parent, bg=ui.BG, padx=20, pady=18)
         self.title('Link comparison')
         self.resizable(False, False)
         self.transient(parent)
         self.begin, self.cancel = begin, cancel
+        self.preferences = preferences
+        saved = preferences.get('tests') if preferences else {}
         self.running = False
         self.protocol('WM_DELETE_WINDOW', self.hide)
         self.columnconfigure(0, minsize=218)
@@ -55,12 +57,18 @@ class LinkReport(tk.Toplevel):
         self.size_box = ttk.Combobox(self, state='readonly', width=12,
                                      values=[f'{n} MB' for n in UPLOAD_MB])
         self.size_box.current(0)
+        if saved.get('size') in self.size_box['values']:
+            self.size_box.set(saved['size'])
         self.size_box.grid(row=7,column=1,sticky='ew',padx=(0, 12),pady=3)
         self.limits = tk.Frame(self,bg=self['bg'])
-        self.minutes = ttk.Spinbox(self.limits,from_=1,to=stability.MAX_MINUTES,width=6)
-        self.budget = ttk.Spinbox(self.limits,from_=1,to=stability.MAX_MB,width=7)
-        self.minutes.set('10')
-        self.budget.set('20')
+        self.limit_vars = {}
+        for key, default, maximum in [('minutes',10,stability.MAX_MINUTES),('budget',20,stability.MAX_MB)]:
+            value = saved.get(key)
+            if type(value) is not int or not 1 <= value <= maximum:
+                value = default
+            self.limit_vars[key] = tk.StringVar(self, str(value))
+        self.minutes = ttk.Spinbox(self.limits,from_=1,to=stability.MAX_MINUTES,width=6,textvariable=self.limit_vars['minutes'])
+        self.budget = ttk.Spinbox(self.limits,from_=1,to=stability.MAX_MB,width=7,textvariable=self.limit_vars['budget'])
         for box, unit in ((self.minutes,'min'),(self.budget,'MB total')):
             box.pack(side='left')
             tk.Label(self.limits,text=unit,bg=self['bg'],fg=ui.TEXT).pack(side='left',padx=(4,16))
@@ -87,6 +95,29 @@ class LinkReport(tk.Toplevel):
         self.timeline = Timeline(self)
         self.charts = ttk.Button(self,text='View timeline',command=self.timeline.show)
         self.history_button = ttk.Button(self,text='Test history',command=show_history)
+        for box in (self.duration,self.target,self.size_box):
+            box.bind('<<ComboboxSelected>>',self.remember,add='+')
+        for var in self.limit_vars.values():
+            var.trace_add('write',self.remember)
+
+    def remember(self, *_):
+        if not self.preferences or not hasattr(self,'session'):
+            return
+        saved = self.preferences.get('tests').copy()
+        saved[self.test_group] = self.duration.get()
+        saved['size'] = self.size_box.get()
+        if self.is_stability() and len(self.names)==2:
+            saved['load'] = self.target.get()
+        elif self.duration.get() in CLOUD[1:3]:
+            saved['interrupt'] = self.target.get()
+        for key, maximum in [('minutes',stability.MAX_MINUTES),('budget',stability.MAX_MB)]:
+            text = self.limit_vars[key].get().strip()
+            if len(text)<=10 and text.isdecimal() and 1<=int(text)<=maximum:
+                saved[key] = int(text)
+        try:
+            self.preferences.save('tests',saved)
+        except OSError as error:
+            self.phase.config(text=f'Cannot save test preferences: {error}')
 
     def is_direct(self):
         return self.duration.get() in DIRECT or self.is_matrix() or self.is_stability()
@@ -143,7 +174,10 @@ class LinkReport(tk.Toplevel):
             if direct and len(names)==2:options += (MATRIX,)
             if direct:options += (STABILITY,)
             self.duration.configure(values=options)
-            self.duration.set(DIRECT[0] if direct else CLOUD[0])
+            self.test_group = ('relay' if direct else 'cloud') + str(len(names))
+            saved = self.preferences.get('tests') if self.preferences else {}
+            choice = saved.get(self.test_group)
+            self.duration.set(choice if choice in options else DIRECT[0] if direct else CLOUD[0])
         self.title_line.config(text=title)
         self.names = names
         self.reset_table()
@@ -160,8 +194,13 @@ class LinkReport(tk.Toplevel):
         self.path_results = {}
         self.target.configure(values=tuple(self.names) + (('Combined',) if self.is_matrix() else ()))
         self.target.current(2 if self.is_matrix() else len(self.names)-1)
+        saved = self.preferences.get('tests') if self.preferences else {}
+        if self.duration.get() in CLOUD[1:3] and saved.get('interrupt') in self.names:
+            self.target.set(saved['interrupt'])
         if self.is_matrix():titles = ('Path tested','1 stream Mbps','4 streams Mbps')
         if self.is_stability():
+            if len(self.names)==2 and 'load' in saved:
+                load = saved['load']==LOAD
             self.target.config(values=('Periodic',LOAD) if len(self.names)==2 else ('Periodic',))
             self.target.current(int(load))
             self.charts.grid(row=15,column=0,sticky='w',pady=(12,0))
@@ -195,6 +234,7 @@ class LinkReport(tk.Toplevel):
         if self.running:
             self.cancel()
             return
+        self.remember()
         if self.is_stability():
             try:
                 minutes, mb = self.minutes.get().strip(), self.budget.get().strip()

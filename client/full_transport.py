@@ -68,6 +68,16 @@ async def destination(host, port, kind, excluded):
     return ip, port
 
 
+def encode_peer(host, port, packet=False):
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        raw = host.encode('ascii')
+        return bytes([2 if packet else 3, len(raw)]) + raw + struct.pack('!H', port)
+    kind = (0 if ip.version == 4 else 1) if packet else (1 if ip.version == 4 else 4)
+    return bytes([kind]) + ip.packed + struct.pack('!H', port)
+
+
 class DatagramStream:
     """One bounded association. Connected UDP sockets admit only the requested peers."""
     def __init__(self):
@@ -98,8 +108,22 @@ class DatagramStream:
             frame = prefix + struct.pack('!H', len(data)) + data
             await send(frame)
 
-    async def serve(self, send, excluded):
+    async def forward_replies(self, reader, send, connected, excluded):
+        while True:
+            prefix = b''
+            if not connected:
+                host, port = await address(reader, packet=True)
+                if not public(host, excluded):
+                    raise ValueError('Denied reply address')
+                prefix = encode_peer(host, port, packet=True)
+            size = await reader.readexactly(2)
+            data = await reader.readexactly(int.from_bytes(size, 'big'))
+            await send(prefix + size + data)
+
+    async def serve(self, send, excluded, upstream=None, direct=None):
         loop = asyncio.get_running_loop()
+        remote = receiver = None
+        forwarded = set()
         try:
             connected = (await self.reader.readexactly(1))[0]
             if connected not in (0, 1):
@@ -110,6 +134,36 @@ class DatagramStream:
                     peer = target if connected else await address(self.reader, packet=True)
                     length = int.from_bytes(await self.reader.readexactly(2), 'big')
                     data = await self.reader.readexactly(length)
+                if upstream and peer not in self.sockets:
+                    host, port = peer
+                    if not 1 <= port <= 65535:
+                        raise ValueError('Invalid UDP port')
+                    try:
+                        ip = ipaddress.ip_address(host)
+                    except ValueError:
+                        ip = None  # Domain-form datagrams are resolved at the exit.
+                    if ip is not None and not public(host, excluded):
+                        raise ValueError('Denied UDP address')
+                    if peer not in forwarded:
+                        if len(forwarded) + len(self.sockets) >= 32:
+                            raise ValueError('Too many destinations')
+                        if direct is not None:
+                            direct.refresh()
+                        if ip is None or direct is None or not direct(ip):
+                            forwarded.add(peer)
+                    if peer in forwarded:
+                        if remote is None:
+                            reader, remote = await asyncio.wait_for(upstream(), 12)
+                            remote.write(bytes([connected]) + encode_peer(*target))
+                            receiver = asyncio.create_task(self.forward_replies(
+                                reader, send, connected, excluded))
+                            receiver.add_done_callback(lambda _: self.close())
+                        if receiver.done():
+                            receiver.result()
+                        prefix = b'' if connected else encode_peer(*peer, packet=True)
+                        remote.write(prefix + struct.pack('!H', length) + data)
+                        await asyncio.wait_for(remote.drain(), 12)
+                        continue
                 if peer not in self.sockets:
                     if len(self.sockets) >= 32:
                         raise ValueError('Too many destinations')
@@ -133,6 +187,11 @@ class DatagramStream:
                 await loop.sock_sendall(sock, data)
         finally:
             self.close()
+            if remote is not None:
+                remote.close()
+            if receiver is not None:
+                receiver.cancel()
+                await asyncio.gather(receiver, return_exceptions=True)
             for sock, task in self.sockets.values():
                 task.cancel()
                 sock.close()
