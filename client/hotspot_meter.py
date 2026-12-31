@@ -25,10 +25,11 @@ class Totals:
         self.by_mac = {}
         self.lock = threading.Lock()
         self.partial = False
+        self.dhcp = [0, 0]
 
     def frame(self, header):
         # Ethernet on the private side of NAT. Ignore control and broadcast traffic.
-        if len(header) < 20 or header[0] & 1:
+        if len(header) < 20:
             return
         offset = 14
         if header[12:14] in (b'\x81\x00', b'\x88\xa8'):
@@ -54,11 +55,16 @@ class Totals:
                 src = int.from_bytes(header[start:start+2], 'big')
                 dst = int.from_bytes(header[start+2:start+4], 'big')
                 if header[offset+9] == 17:
+                    if (src, dst) in ((68, 67), (67, 68)):
+                        with self.lock:
+                            self.dhcp[int(src == 67)] += 1
                     events = (3 if src == 53 else None, 2 if dst == 53 else None)
                 elif header[offset+9] == 6 and len(header) >= start+14:
                     flags = header[start+13] & 0x12
                     events = (5 if src == 443 and flags == 0x12 else None,
                               4 if dst == 443 and flags == 2 else None)
+        if header[0] & 1:
+            return
         with self.lock:
             for index, key in enumerate((header[:6], header[6:12])):
                 if key in self.by_mac or len(self.by_mac) < 128:
@@ -229,11 +235,16 @@ def run():
                 device = msg['adapter']
                 try:
                     start_stream(stack, uuid.UUID(device), mac(msg['hardware']), totals)
+                    monitoring = True
                 except (OSError, ValueError, AttributeError):
+                    monitoring = False
                     stack.close()
             if device != msg['adapter']:
                 return
             result = meter.sample(msg, totals.snapshot(), time.monotonic(), totals.partial)
+            if monitoring:
+                with totals.lock:
+                    result['dhcp'] = totals.dhcp.copy()
             print(json.dumps(result, separators=(',', ':'), allow_nan=False), flush=True)
 
 

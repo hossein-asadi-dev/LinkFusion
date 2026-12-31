@@ -75,6 +75,7 @@ class Routing:
         self.channel = None
         self.lock = threading.Lock()
         self.sharing = None
+        self.emit = lambda line: print(line, flush=True)
 
     def close(self, manual=False):
         self.stopped.set()
@@ -201,7 +202,7 @@ class Routing:
             raise ConnectionError('Routing helper stopped during sharing')
         if self.sharing != code or request != b'S':
             self.sharing = code
-            print('hotspot '+code.decode('ascii'), flush=True)
+            self.emit('hotspot '+code.decode('ascii'))
 
         if request == b'S':
             size = int.from_bytes(self.read_exact(2), 'big')
@@ -211,7 +212,7 @@ class Routing:
                     report = json.loads(data) if data else {}
                 except (ValueError, RecursionError):
                     report = {}
-                print('hotspot-devices '+json.dumps(report, ensure_ascii=True), flush=True)
+                self.emit('hotspot-devices '+json.dumps(report, ensure_ascii=True))
 
     def read_exact(self, size):
         data = bytearray()

@@ -23,6 +23,14 @@ def sample(keys, sent=0, received=0):
 
 
 class MeterTests(unittest.TestCase):
+    def test_dhcp_broadcast_diagnostics_without_device_traffic(self):
+        totals = meter.Totals()
+        frame = b'\xff'*6+A+b'\x08\x00\x45\x00\x01\x40'+bytes(5)+b'\x11'+bytes(10)
+        for src, dst in [(68, 67), (67, 68), (68, 67), (67, 53)]:
+            totals.frame(frame + bytes([0, src, 0, dst]))
+        self.assertEqual(totals.dhcp, [2, 1])
+        self.assertEqual(totals.snapshot(), {})
+
     def test_ip_lengths_direction_reordering_and_rates(self):
         totals = meter.Totals()
         dev = meter.DeviceMeter()

@@ -28,8 +28,14 @@ def permanent(reason):
                               'Kill Switch setup failed', 'Full Tunnel requires'))
 
 
+# The heartbeat thread reports hotspot clients while the main thread sends
+# transport telemetry. Keep each complete control line under the same lock.
+_output_lock = threading.Lock()
+
+
 def announce(*args):
-    print(*args, flush=True)
+    with _output_lock:
+        print(*args, flush=True)
 
 
 def read_exact(n):
@@ -229,6 +235,7 @@ class Session:
         config = relay_profiles.connection(profile, self.mode)
         if self.mode == 'UDP' and '--tun' in self.args:
             self.route = windows_routing.Routing('--full' in self.args, '--kill-switch' in self.args)
+            self.route.emit = announce
             # Reserve the SOCKS endpoint through every outage, including backoff.
             self.listener = socket.socket()
             self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
