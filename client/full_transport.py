@@ -124,6 +124,17 @@ class DatagramStream:
         loop = asyncio.get_running_loop()
         remote = receiver = None
         forwarded = set()
+        pending = set()
+
+        async def resolve(policy, query, prefix):
+            reply = await policy.answer(query, upstream)
+            if reply:
+                await send(prefix + struct.pack('!H', len(reply)) + reply)
+
+        def completed(task):
+            pending.discard(task)
+            if not task.cancelled() and task.exception():
+                self.close()
         try:
             connected = (await self.reader.readexactly(1))[0]
             if connected not in (0, 1):
@@ -134,6 +145,17 @@ class DatagramStream:
                     peer = target if connected else await address(self.reader, packet=True)
                     length = int.from_bytes(await self.reader.readexactly(2), 'big')
                     data = await self.reader.readexactly(length)
+                if upstream and direct is not None and peer == ('1.1.1.1', 53):
+                    direct.refresh()
+                    policy = getattr(direct, 'split_dns', None)
+                    if policy is not None:
+                        if len(pending) >= 16:
+                            await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                        prefix = b'' if connected else encode_peer(*peer, packet=True)
+                        task = asyncio.create_task(resolve(policy, data, prefix))
+                        pending.add(task)
+                        task.add_done_callback(completed)
+                        continue
                 if upstream and peer not in self.sockets:
                     host, port = peer
                     if not 1 <= port <= 65535:
@@ -187,6 +209,9 @@ class DatagramStream:
                 await loop.sock_sendall(sock, data)
         finally:
             self.close()
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
             if remote is not None:
                 remote.close()
             if receiver is not None:
@@ -198,11 +223,13 @@ class DatagramStream:
             await asyncio.gather(*(task for _, task in self.sockets.values()), return_exceptions=True)
 
 
-def probe_udp(port=18765, timeout=5):
+def probe_udp(port=18765, timeout=5, domestic=False):
     """Check UDP DNS through the exact local SOCKS/UoT route before changing Windows."""
     import os
     nonce = os.urandom(2)
     query = nonce + bytes.fromhex('01000001000000000000') + b'\x07example\x03com\x00\x00\x01\x00\x01'
+    if domestic:
+        query = query[:12] + b'\x03www\x06aparat\x03com\x00\x00\x01\x00\x01'
     with socket.create_connection(('127.0.0.1', port), timeout) as sock:
         with sock.makefile('rb') as reply:
             sock.sendall(b'\x05\x01\x00')

@@ -40,11 +40,13 @@ def has_address():
             return False
 
 
-def reachable(proxy, bind_tun=False):
+def reachable(proxy, bind_tun=False, domestic=False):
     cmd = ['curl.exe', '-q', '--silent', '--fail', '--max-time', '5',
            '--proxy', 'http://127.0.0.1:18765' if proxy else '',
            '--noproxy', 'localhost.invalid' if proxy else '*',
            '-4', '-o', os.devnull, 'https://speed.cloudflare.com/__down?bytes=1']
+    if domestic:
+        cmd[-1:] = ['--head', 'https://www.aparat.com/']
     if bind_tun:
         cmd[2:2] = ['--interface', helper.TUN4]
     return sp.run(cmd, timeout=7, creationflags=sp.CREATE_NO_WINDOW).returncode == 0
@@ -67,6 +69,7 @@ class Routing:
         if guard and not full:
             raise ValueError('Kill Switch requires Full Tunnel')
         self.full = full
+        self.split = full and os.getenv('LINKFUSION_RELAY', '').lower() == 'joker-blue'
         self.guard = guard
         self.stopped = threading.Event()
         self.channel = None
@@ -88,6 +91,11 @@ class Routing:
                 self.channel.close()
                 self.channel = None
 
+    def healthy(self, proxy=False):
+        if reachable(proxy, self.full and not proxy):
+            return True
+        return self.split and reachable(proxy, not proxy, domestic=True)
+
     def start(self, address, mode):
         if os.getenv('LINKFUSION_PROXY_PORT','18765') != '18765':
             raise ValueError('Windows routing requires proxy port 18765')
@@ -95,11 +103,15 @@ class Routing:
         if adapter_state() != b'absent':
             raise RuntimeError('Conflicting adapter or VPN route. Windows routing was skipped.')
         if self.stopped.is_set():return
-        if not reachable(True):
+        if not self.healthy(True):
             raise RuntimeError('Proxy failed the Internet check. Windows routing was skipped.')
         if self.full:
             import full_transport
-            if not full_transport.probe_udp():
+            try:
+                dns_ok = full_transport.probe_udp()
+            except OSError:
+                dns_ok = False
+            if not dns_ok and not (self.split and full_transport.probe_udp(domestic=True)):
                 raise RuntimeError('Full Tunnel requires UDP DNS support on this relay.')
             mode += '-guard' if self.guard else '-full'
         if self.stopped.is_set():
@@ -136,7 +148,7 @@ class Routing:
                 channel.sendall(b'.')
                 ready = has_address() if self.full else adapter_state() == b'up'
                 if ready:
-                    if not reachable(False, self.full):
+                    if not self.healthy():
                         attempts += 1
                         if self.full and attempts < 3:
                             time.sleep(.6)
@@ -151,7 +163,7 @@ class Routing:
                             if channel.recv(1) != b'K':
                                 raise RuntimeError('Kill Switch setup failed. Check Windows Firewall.')
                             channel.settimeout(3)
-                        if not reachable(False, True) and not reachable(False, True):
+                        if not self.healthy() and not self.healthy():
                             raise RuntimeError('Kill Switch active. Connection failed. Select Disconnect to release.')
                     return
             raise RuntimeError('TUN adapter did not start')
@@ -227,7 +239,7 @@ class Routing:
                         channel.sendall(b'.')
                 if self.sharing and self.sharing.isdigit() and time.monotonic() < next_check:
                     continue
-                errors = 0 if reachable(False, self.full) else errors+1
+                errors = 0 if self.healthy() else errors+1
                 next_check = time.monotonic()+3
                 if errors >= 2:
                     raise ConnectionError('Tunnel unreachable. Windows routing stopped.')

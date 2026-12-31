@@ -12,7 +12,7 @@ def route(name, directory=Path('/etc/linkfusion-chain')):
     import relay_profiles
     name = relay_profiles.identifier(name)
     config = relay_profiles.read_object(directory / (name + '.json'))
-    if set(config) - {'direct_routes', 'direct_routes_file', 'stream_ingest', 'full_tunnel'} != {'profile', 'protocol', 'fallback_direct', 'udp_port'}:
+    if set(config) - {'direct_routes', 'direct_routes_file', 'stream_ingest', 'full_tunnel', 'split_dns'} != {'profile', 'protocol', 'fallback_direct', 'udp_port'}:
         raise ValueError('Invalid route fields')
     if type(config.get('stream_ingest', False)) is not bool:
         raise ValueError('Expected boolean stream_ingest')
@@ -32,6 +32,7 @@ class DirectRoutes:
     """Reload on atomic replacement. Never use stale permissions on parse failure."""
     def __init__(self, path):
         self.path = path
+        self.split_dns = None
         self.source = None
         self.version = None
         self.starts = []
@@ -77,6 +78,11 @@ class DirectRoutes:
         merged = list(ipaddress.collapse_addresses(networks))
         self.starts = [int(n.network_address) for n in merged]
         self.ends = [int(n.broadcast_address) for n in merged]
+        policy = None
+        if 'split_dns' in config:
+            from split_dns import SplitDNS
+            policy = SplitDNS(config['split_dns'])
+        self.split_dns = policy
         self.version = version
 
     def __call__(self, address):

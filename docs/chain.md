@@ -98,6 +98,22 @@ Enable the optional daily check with `systemctl enable --now linkfusion-iran.tim
 The updater rejects changes in total address count above 10% for manual review.
 The routing preview evaluates the saved policy and does not verify connectivity.
 
+## Split DNS for Full Tunnel
+
+The optional entry setting below applies to UDP DNS requests sent to
+`1.1.1.1:53` by the tunnel. It matches complete suffix labels including
+the apex. Choose a trusted public resolver reachable from the entry.
+
+```json
+"split_dns": {"resolver": "217.218.127.127", "suffixes": ["ir", "aparat.com"]}
+```
+
+Other names use the exit and return SERVFAIL on upstream failure. Cached
+answers can outlive a failure. IP routing still follows the direct CIDRs.
+This policy does not classify sites by ownership or intercept application
+DNS over HTTPS. The Windows Full Tunnel profile named `joker-blue` checks
+Aparat if its Cloudflare health check fails.
+
 ## Local checks
 
 Run `python -m unittest discover -s tests`. For the Linux integration test,

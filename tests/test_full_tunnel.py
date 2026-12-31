@@ -66,6 +66,17 @@ class FullRoutingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             routing.Routing(guard=True)
 
+    def test_joker_blue_health_fallback_only_for_full_tunnel(self):
+        with patch.dict(routing.os.environ, LINKFUSION_RELAY='joker-blue'), patch.object(
+                routing, 'reachable', side_effect=[False, True, False]) as check:
+            self.assertTrue(routing.Routing(full=True).healthy())
+            check.assert_called_with(False, True, domestic=True)
+            self.assertFalse(routing.Routing().healthy())
+        with patch.dict(routing.os.environ, LINKFUSION_RELAY='blue'), patch.object(
+                routing, 'reachable', return_value=False) as check:
+            self.assertFalse(routing.Routing(full=True).healthy())
+            check.assert_called_once_with(False, True)
+
     def test_udp_preflight_without_windows_changes(self):
         with patch.object(helper,'binary'), patch.object(routing,'adapter_state',return_value=b'absent'), \
              patch.object(routing,'reachable',return_value=True), patch.object(ft,'probe_udp',return_value=False), \
